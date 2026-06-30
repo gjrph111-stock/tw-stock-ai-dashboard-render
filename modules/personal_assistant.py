@@ -24,7 +24,19 @@ from modules.portfolio_ledger import read_trades
 from modules.stock_analyzer import analyze_single_stock, build_operation_suggestion
 from modules.trade_performance import build_trade_period_stats, calculate_trade_win_rate
 from modules.watchlist_ranker import rank_watchlist_stock
-from stock_bot.watchlist_recommender import build_recommendation_buckets, format_recommendation_lines
+try:
+    from stock_bot.watchlist_recommender import build_recommendation_buckets, format_recommendation_lines
+except ModuleNotFoundError:
+    def build_recommendation_buckets(limit: int = 3) -> dict[str, Any]:
+        return {
+            "status": "missing_dependency",
+            "data_date": "資料不足",
+            "buckets": {},
+            "message": "線上版未包含 stock_bot 推薦模組，請以觀察排行快取為主。",
+        }
+
+    def format_recommendation_lines(*args: Any, **kwargs: Any) -> list[str]:
+        return ["系統推薦名單：線上版未包含 stock_bot 推薦模組。"]
 
 
 @contextlib.contextmanager

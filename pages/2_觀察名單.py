@@ -16,7 +16,16 @@ from modules.stock_analyzer import analyze_single_stock
 from modules.stock_master import lookup_stock, read_stock_master
 from modules.ui_components import apply_theme, empty_state, fmt_number, go_to_stock_analysis_button, metric_card, render_record_card, render_hero, render_top_nav, section_header
 from modules.watchlist_ranker import build_buy_price_zone, rank_watchlist_stock
-from stock_bot.watchlist_recommender import build_recommendation_buckets
+try:
+    from stock_bot.watchlist_recommender import build_recommendation_buckets
+except ModuleNotFoundError:
+    def build_recommendation_buckets(limit: int = 3) -> dict:
+        return {
+            "status": "missing_dependency",
+            "data_date": "資料不足",
+            "buckets": {},
+            "message": "線上版未包含 stock_bot 推薦模組，請以觀察排行快取為主。",
+        }
 
 
 st.set_page_config(page_title="觀察名單", layout="wide")
