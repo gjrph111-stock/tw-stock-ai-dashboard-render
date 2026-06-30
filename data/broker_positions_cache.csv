@@ -1,0 +1,7 @@
+﻿fetched_at,source,account_label,unit,stock_id,stock_name,direction,quantity,shares,avg_price,last_price,pnl,yd_quantity,cond,status
+2026-06-30 08:30:07,shioaji,已遮蔽帳戶,總股數,0056,元大高股息,Action.Buy,1186,1186,18.79,51.8,39010.0,1186,StockOrderCond.Cash,ok
+2026-06-30 08:30:07,shioaji,已遮蔽帳戶,總股數,006208,富邦台50,Action.Buy,1672,1672,86.9,242.75,259629.0,1672,StockOrderCond.Cash,ok
+2026-06-30 08:30:07,shioaji,已遮蔽帳戶,總股數,00878,國泰永續高股息,Action.Buy,3898,3898,18.72,32.9,54960.0,3898,StockOrderCond.Cash,ok
+2026-06-30 08:30:07,shioaji,已遮蔽帳戶,總股數,2344,華邦電,Action.Buy,1000,1000,190.65,203.0,11459.0,1000,StockOrderCond.Cash,ok
+2026-06-30 08:30:07,shioaji,已遮蔽帳戶,總股數,2883,凱基金,Action.Buy,2320,2320,6.51,28.65,51063.0,2320,StockOrderCond.Cash,ok
+2026-06-30 08:30:07,shioaji,已遮蔽帳戶,總股數,6770,力積電,Action.Buy,1000,1000,82.09,78.9,-3533.0,1000,StockOrderCond.Cash,ok

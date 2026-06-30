@@ -1,0 +1,175 @@
+{
+  "summary": {
+    "status": "需更新",
+    "headline": "先看高風險持股，再看已更新的觀察排行。",
+    "risk_count": 1,
+    "watch_count": 13,
+    "data_health": "需更新",
+    "generated_at": "2026-06-30T14:17:26+08:00"
+  },
+  "priority_actions": [
+    {
+      "stock_id": "2344",
+      "stock_name": "華邦電",
+      "status": "減碼觀察",
+      "reason": "減碼觀察；占比 72.2%；距停損 5.00%",
+      "next_step": "留意集中度，必要時分批降低曝險。",
+      "priority": 95,
+      "source": "持股風控"
+    },
+    {
+      "stock_id": "8021",
+      "stock_name": "尖點",
+      "status": "👀 等待確認",
+      "reason": "技術分達觀察門檻、月營收轉強、法人偏多，但融資同步增加、接近可觀察買點",
+      "next_step": "條件相對完整",
+      "priority": 69.68,
+      "source": "觀察名單"
+    },
+    {
+      "stock_id": "3711",
+      "stock_name": "日月光投控",
+      "status": "👀 等待確認",
+      "reason": "技術分達觀察門檻、月營收轉強、法人偏多、籌碼較乾淨、接近可觀察買點",
+      "next_step": "條件相對完整",
+      "priority": 69.68,
+      "source": "觀察名單"
+    },
+    {
+      "stock_id": "3189",
+      "stock_name": "景碩",
+      "status": "👀 等待確認",
+      "reason": "技術分達觀察門檻、月營收轉強、法人偏多、籌碼較乾淨、買進後防守價可估算",
+      "next_step": "離買點偏遠",
+      "priority": 66.56,
+      "source": "觀察名單"
+    },
+    {
+      "stock_id": "6770",
+      "stock_name": "力積電",
+      "status": "觀察",
+      "reason": "觀察；占比 27.8%；距停損 5.00%",
+      "next_step": "照既定停損與移動停利追蹤。",
+      "priority": 58,
+      "source": "持股風控"
+    }
+  ],
+  "watchlist_focus": [
+    {
+      "stock_id": "8021",
+      "stock_name": "尖點",
+      "status": "👀 等待確認",
+      "reason": "技術分達觀察門檻、月營收轉強、法人偏多，但融資同步增加、接近可觀察買點",
+      "next_step": "條件相對完整",
+      "priority": 69.68,
+      "source": "觀察名單"
+    },
+    {
+      "stock_id": "3711",
+      "stock_name": "日月光投控",
+      "status": "👀 等待確認",
+      "reason": "技術分達觀察門檻、月營收轉強、法人偏多、籌碼較乾淨、接近可觀察買點",
+      "next_step": "條件相對完整",
+      "priority": 69.68,
+      "source": "觀察名單"
+    },
+    {
+      "stock_id": "3189",
+      "stock_name": "景碩",
+      "status": "👀 等待確認",
+      "reason": "技術分達觀察門檻、月營收轉強、法人偏多、籌碼較乾淨、買進後防守價可估算",
+      "next_step": "離買點偏遠",
+      "priority": 66.56,
+      "source": "觀察名單"
+    },
+    {
+      "stock_id": "2330",
+      "stock_name": "台積電",
+      "status": "⚠️ 暫緩",
+      "reason": "技術分達觀察門檻、月營收轉強、接近可觀察買點、買進後防守價可估算",
+      "next_step": "法人偏空",
+      "priority": 56.26,
+      "source": "觀察名單"
+    },
+    {
+      "stock_id": "3035",
+      "stock_name": "智原",
+      "status": "⚠️ 暫緩",
+      "reason": "技術分達觀察門檻、接近可觀察買點、買進後防守價可估算",
+      "next_step": "月營收轉弱、法人偏空、融券增加",
+      "priority": 46.3,
+      "source": "觀察名單"
+    }
+  ],
+  "freshness": {
+    "status": "需更新",
+    "issue_count": 0,
+    "warning_count": 1,
+    "checked_at": "2026-06-30 14:17",
+    "rows": [
+      {
+        "name": "持股快取",
+        "filename": "holdings.csv",
+        "status": "正常",
+        "age_hours": 0.0,
+        "last_updated": "2026-06-30 14:17",
+        "next_step": "可直接使用。"
+      },
+      {
+        "name": "交易紀錄",
+        "filename": "trades.csv",
+        "status": "需更新",
+        "age_hours": 355.9,
+        "last_updated": "2026-06-15 18:23",
+        "next_step": "資料已過建議時間，進後台手動更新。"
+      },
+      {
+        "name": "觀察名單",
+        "filename": "watchlist.csv",
+        "status": "正常",
+        "age_hours": 69.4,
+        "last_updated": "2026-06-27 16:53",
+        "next_step": "可直接使用。"
+      },
+      {
+        "name": "觀察排行快取",
+        "filename": "watchlist_rank_cache.csv",
+        "status": "正常",
+        "age_hours": 23.3,
+        "last_updated": "2026-06-29 15:01",
+        "next_step": "可直接使用。"
+      },
+      {
+        "name": "籌碼快取",
+        "filename": "chip_cache.csv",
+        "status": "正常",
+        "age_hours": 23.3,
+        "last_updated": "2026-06-29 15:00",
+        "next_step": "可直接使用。"
+      },
+      {
+        "name": "月營收快取",
+        "filename": "monthly_revenue_cache.csv",
+        "status": "正常",
+        "age_hours": 23.3,
+        "last_updated": "2026-06-29 15:00",
+        "next_step": "可直接使用。"
+      },
+      {
+        "name": "市場即時快取",
+        "filename": "realtime_market_snapshot.json",
+        "status": "正常",
+        "age_hours": 0.0,
+        "last_updated": "2026-06-30 14:16",
+        "next_step": "可直接使用。"
+      }
+    ]
+  },
+  "portfolio_risk": {
+    "total_value": 287200.0,
+    "risk_count": 1,
+    "top_ratio": 72.25,
+    "max_loss_at_stop": 14360.0,
+    "industry_count": 1
+  }
+}

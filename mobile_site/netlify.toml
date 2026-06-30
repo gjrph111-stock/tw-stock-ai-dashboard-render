@@ -1,0 +1,11 @@
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  included_files = ["private-data/*.json"]
+
+[[redirects]]
+  from = "/api/dashboard-data"
+  to = "/.netlify/functions/dashboard-data"
+  status = 200

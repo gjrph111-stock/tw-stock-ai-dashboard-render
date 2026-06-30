@@ -1,0 +1,13 @@
+streamlit
+pandas
+numpy
+yfinance
+plotly
+ta
+openpyxl
+requests
+beautifulsoup4
+feedparser
+youtube-transcript-api
+shioaji
+python-dotenv

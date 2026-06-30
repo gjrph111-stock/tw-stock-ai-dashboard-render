@@ -1,0 +1,10 @@
+﻿source_name,source_type,source_url,enabled,category,note
+Yahoo 股市 RSS,html_list,https://tw.stock.yahoo.com/rss-index,True,股市,公開 RSS 入口；第一版只讀公開列表 metadata，不繞過會員牆。
+MoneyDJ 即時新聞,html_list,https://www.moneydj.com/KMDJ/News/NewsRealList.aspx?a=MB010000,True,即時新聞,公開列表頁，只抓標題、連結與列表摘要。
+經濟日報即時新聞,html_list,https://money.udn.com/rank/newest/1001,True,即時新聞,公開列表頁，只抓公開 metadata。
+經濟日報證券,html_list,https://money.udn.com/money/cate/5590,True,證券,公開列表頁，只抓公開 metadata。
+TWSE RSS,manual_pending,https://www.twse.com.tw/zh/terms/rss.html,False,公告,公開 RSS 說明頁不是新聞列表，第一版先保留來源，不自動抓取。
+自由時報 RSS,html_list,https://service.ltn.com.tw/RSS,True,新聞,公開 RSS 入口；第一版只抓公開列表 metadata。
+工商時報,manual_pending,https://www.ctee.com.tw/,False,待確認,尚未確認穩定公開 RSS，先列為手動來源，不強爬。
+鉅亨網台股新聞,html_list,https://news.cnyes.com/news/cat/tw_stock_news,True,台股新聞,公開台股新聞分類頁，只抓標題、連結與列表摘要，不處理付費全文。
+鉅亨 OpenAPI（未授權保留）,cnyes_openapi,https://openapi.api.cnyes.com/swagger-ui.html#/,FALSE,OpenAPI,預設停用；未設定授權金鑰時不呼叫 OpenAPI，只保留未來 B2B 授權 adapter。

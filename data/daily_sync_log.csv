@@ -1,0 +1,47 @@
+﻿created_at,mode,status,step,message
+2026-06-16 15:21:37,manual,ok,備份,完成 4 個檔案備份。
+2026-06-16 15:21:39,manual,ok,永豐帳務,永豐帳務讀取完成。
+2026-06-16 15:22:03,manual,ok,盤前市場資料,國際資料更新時間：2026-06-16T15:22:03+08:00
+2026-06-16 15:22:04,manual,ok,盤中監控快取,建立 5 檔普通股監控快取。
+2026-06-16 15:22:06,manual,ok,股票主檔,twse=ok；tpex=ok
+2026-06-16 15:22:07,manual,ok,月營收,上市=ok；上櫃=ok
+2026-06-16 15:22:10,manual,ok,籌碼,twse_institutional=ok；tpex_institutional=ok；twse_margin=ok；tpex_margin=ok
+2026-06-16 15:22:10,manual,ok,資料健康,正常｜異常 0｜提醒 0
+2026-06-26 00:13:59,manual,ok,備份,完成 4 個檔案備份。
+2026-06-26 00:14:03,manual,ok,永豐帳務,永豐帳務讀取完成。
+2026-06-26 00:14:24,manual,ok,市場資料,國際資料更新時間：2026-06-26T00:14:24+08:00
+2026-06-26 00:14:27,manual,ok,股票主檔,twse=ok；tpex=ok
+2026-06-26 00:14:30,manual,ok,月營收,上市=ok；上櫃=ok
+2026-06-26 00:14:41,manual,ok,基本面財務,已更新 24 檔 EPS / 毛利率 / 現金流快取。
+2026-06-26 00:14:50,manual,ok,籌碼,twse_institutional=ok；tpex_institutional=ok；twse_margin=ok；tpex_margin=ok
+2026-06-26 00:14:51,manual,ok,資料健康,正常｜異常 0｜提醒 0
+2026-06-26 15:00:04,manual,ok,備份,完成 4 個檔案備份。
+2026-06-26 15:00:07,manual,ok,永豐帳務,永豐帳務讀取完成。
+2026-06-26 15:00:25,manual,ok,市場資料,國際資料更新時間：2026-06-26T15:00:24+08:00
+2026-06-26 15:00:31,manual,ok,股票主檔,twse=ok；tpex=ok
+2026-06-26 15:00:34,manual,ok,月營收,上市=ok；上櫃=ok
+2026-06-26 15:00:46,manual,ok,基本面財務,已更新 23 檔 EPS / 毛利率 / 現金流快取。
+2026-06-26 15:00:53,manual,ok,籌碼,twse_institutional=ok；tpex_institutional=ok；twse_margin=ok；tpex_margin=ok
+2026-06-26 15:00:53,manual,ok,資料健康,正常｜異常 0｜提醒 0
+2026-06-28 11:32:56,manual,ok,備份,完成 4 個檔案備份。
+2026-06-28 11:33:00,manual,ok,永豐帳務,永豐帳務讀取完成。
+2026-06-28 11:33:00,manual,ok,portfolio.json,已同步 6 檔持股到 portfolio.json。來源：永豐庫存快取。
+2026-06-28 11:33:17,manual,ok,市場資料,國際資料更新時間：2026-06-28T11:33:17+08:00
+2026-06-28 11:33:19,manual,ok,股票主檔,twse=ok；tpex=ok
+2026-06-28 11:33:21,manual,ok,月營收,上市=ok；上櫃=ok
+2026-06-28 11:33:32,manual,ok,基本面財務,已更新 23 檔 EPS / 毛利率 / 現金流快取。
+2026-06-28 11:33:37,manual,ok,籌碼,twse_institutional=ok；tpex_institutional=ok；twse_margin=ok；tpex_margin=ok
+2026-06-28 11:33:54,manual,ok,新聞事件,已更新新聞 37 筆、分析 33 筆、雷達 4 筆。
+2026-06-28 11:34:09,manual,ok,觀察排行,已重建 13 檔觀察排行快取。
+2026-06-28 11:34:12,manual,warning,資料健康,需處理｜異常 1｜提醒 1
+2026-06-29 15:00:03,manual,ok,備份,完成 4 個檔案備份。
+2026-06-29 15:00:07,manual,ok,永豐帳務,永豐帳務讀取完成。
+2026-06-29 15:00:07,manual,ok,portfolio.json,已同步 6 檔持股到 portfolio.json。來源：永豐庫存快取。
+2026-06-29 15:00:37,manual,ok,市場資料,國際資料更新時間：2026-06-29T15:00:37+08:00
+2026-06-29 15:00:39,manual,ok,股票主檔,twse=ok；tpex=ok
+2026-06-29 15:00:40,manual,ok,月營收,上市=ok；上櫃=ok
+2026-06-29 15:00:49,manual,ok,基本面財務,已更新 23 檔 EPS / 毛利率 / 現金流快取。
+2026-06-29 15:00:59,manual,ok,籌碼,twse_institutional=ok；tpex_institutional=ok；twse_margin=ok；tpex_margin=ok
+2026-06-29 15:01:10,manual,ok,新聞事件,已更新新聞 36 筆、分析 32 筆、雷達 6 筆。
+2026-06-29 15:01:22,manual,ok,觀察排行,已重建 13 檔觀察排行快取。
+2026-06-29 15:02:02,manual,warning,資料健康,需處理｜異常 1｜提醒 1

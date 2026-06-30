@@ -1,0 +1,16 @@
+﻿source_url,analyst,source_name,source_type,enabled,note
+,廖佑璋,YouTube頻道,YouTube,True,技術結構雷達
+,吳岳展,YouTube或文章,YouTube,True,基本面加技術面邏輯
+https://www.youtube.com/@remus_boss,王韋閔,雷老闆 / 王韋閔,YouTube,True,使用者指定頻道；分析師來源，需人工確認後才寫入觀點
+https://www.youtube.com/@richrich948,楊育華,楊育華,YouTube,True,使用者指定頻道；分析師來源，需人工確認後才寫入觀點
+https://www.youtube.com/@s178,郭哲榮,郭哲榮,YouTube,True,使用者指定頻道；分析師來源，需人工確認後才寫入觀點
+https://www.youtube.com/@oldwangstock,王倚隆,王倚隆 / 老王,YouTube,True,使用者指定頻道；分析師來源，需人工確認後才寫入觀點
+https://www.youtube.com/@gp52000,謝晨彥,謝晨彥,YouTube,True,使用者指定頻道；分析師來源，需人工確認後才寫入觀點
+https://www.youtube.com/@uda711,蔡侑達,理財有問必達 / 蔡侑達,YouTube,True,媒體或節目來源；只列候選，不納入分析師權重
+https://www.youtube.com/@EBCmoneyshow,東森財經,東森財經,YouTube,True,媒體來源；只列候選，不納入分析師權重
+https://www.youtube.com/@%E4%B8%8B%E7%8F%AD%E7%B6%93%E6%BF%9F%E5%AD%B8,下班經濟學,下班經濟學,YouTube,True,媒體或教育來源；只列候選，不納入分析師權重
+https://www.youtube.com/playlist?list=PLjLVEa9Y4mLoMPtl4HJ6yYSHnrfg0_ADA,郭哲榮每日解析,郭哲榮,YouTube,True,手動新增頻道；需人工確認後才寫入觀點
+https://www.youtube.com/playlist?list=PLGpuTNRynz3tyYV_Rv9neheKy5uvGzwWT,楊育華每日解析,楊育華,YouTube,True,手動新增頻道；需人工確認後才寫入觀點
+https://www.youtube.com/playlist?list=PLz8rWWM0fJsd-dKVZV50-Etf6pOsKBaPv,謝晨彥每日解析,謝晨彥,YouTube,True,手動新增頻道；需人工確認後才寫入觀點
+https://www.youtube.com/playlist?list=PLQxYio3XnDo9OnQT1URsBda-9YpVw9LhR,老王每日解析,王倚隆,YouTube,True,手動新增頻道；需人工確認後才寫入觀點
+https://www.youtube.com/@remus_boss/videos,雷老闆每日解析,王韋閔,YouTube,TRUE,手動新增頻道；需人工確認後才寫入觀點

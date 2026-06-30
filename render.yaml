@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: tw-stock-ai-dashboard
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run app.py --server.address 0.0.0.0 --server.port $PORT --server.headless true
+    envVars:
+      - key: ENABLE_REAL_TRADING
+        value: "false"
+      - key: SJ_SIMULATION
+        value: "true"
+      - key: PRICE_DATA_SOURCE
+        value: "auto"
+      - key: CLOUD_MODE
+        value: "true"
+      - key: DASHBOARD_ACCESS_PIN_HASH
+        sync: false

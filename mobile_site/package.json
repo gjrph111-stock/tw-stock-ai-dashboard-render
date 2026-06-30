@@ -1,0 +1,12 @@
+{
+  "name": "tw-stock-mobile-dashboard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "echo \"static mobile dashboard ready\""
+  },
+  "dependencies": {
+    "@netlify/functions": "^3.0.0"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "status": "ok",
+  "source": "shioaji",
+  "stock_id": "8021",
+  "date": "2026-06-26T14:30:00+08:00",
+  "checked_at": "2026-06-28 23:03:00",
+  "open": 550.0,
+  "high": 553.0,
+  "low": 511.0,
+  "close": 535.0,
+  "volume": 2,
+  "total_volume": 2007,
+  "amount": 1070000,
+  "total_amount": 1058570000,
+  "average_price": 527.43,
+  "change": -22.0,
+  "change_pct": -3.94,
+  "buy_price": 531.0,
+  "buy_volume": 8.0,
+  "sell_price": 535.0,
+  "sell_volume": 5,
+  "message": "Shioaji snapshot"
+}

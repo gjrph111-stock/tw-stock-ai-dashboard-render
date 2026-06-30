@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>微風台股行動儀表板</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section id="loginCard" class="login-card">
+        <p class="eyebrow">Private Mobile Dashboard</p>
+        <h1>微風台股行動儀表板</h1>
+        <p class="muted">輸入 PIN 後才會載入持股、成本、損益與全市場摘要。</p>
+        <form id="pinForm" class="pin-form">
+          <label for="pinInput">PIN</label>
+          <input id="pinInput" name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="請輸入 PIN" required />
+          <button type="submit">解鎖資料</button>
+        </form>
+        <p id="loginMessage" class="message" role="status"></p>
+        <p class="footnote">研究輔助，不構成投資建議。</p>
+      </section>
+
+      <section id="dashboard" class="dashboard hidden">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">TW Stock Assistant</p>
+            <h1>今日總覽</h1>
+            <p id="generatedAt" class="muted"></p>
+          </div>
+          <button id="refreshButton" class="ghost-button" type="button">更新</button>
+        </header>
+
+        <nav class="tabs" aria-label="手機版分頁">
+          <button class="tab active" data-target="overview">總覽</button>
+          <button class="tab" data-target="portfolio">持股</button>
+          <button class="tab" data-target="watchlist">觀察</button>
+          <button class="tab" data-target="market">全市場</button>
+          <button class="tab" data-target="health">健康</button>
+        </nav>
+
+        <section id="overview" class="panel active-panel">
+          <div class="metric-grid">
+            <article class="metric">
+              <span>策略狀態</span>
+              <strong id="summaryStatus">--</strong>
+            </article>
+            <article class="metric">
+              <span>持股曝險</span>
+              <strong id="portfolioValue">--</strong>
+            </article>
+            <article class="metric">
+              <span>全市場完成</span>
+              <strong id="coveragePct">--</strong>
+            </article>
+            <article class="metric">
+              <span>資料健康</span>
+              <strong id="healthStatus">--</strong>
+            </article>
+          </div>
+          <section class="block">
+            <h2>今日優先處理</h2>
+            <div id="priorityList" class="list"></div>
+          </section>
+          <section class="block">
+            <h2>今天不要做</h2>
+            <div id="dontDoList" class="list"></div>
+          </section>
+        </section>
+
+        <section id="portfolio" class="panel">
+          <section class="block">
+            <h2>實際持股風控</h2>
+            <p id="portfolioSource" class="muted"></p>
+            <div id="portfolioRows" class="card-list"></div>
+          </section>
+        </section>
+
+        <section id="watchlist" class="panel">
+          <section class="block">
+            <h2>觀察名單</h2>
+            <div id="watchRows" class="card-list"></div>
+          </section>
+        </section>
+
+        <section id="market" class="panel">
+          <section class="block">
+            <h2>全市場篩選</h2>
+            <input id="marketSearch" class="search" type="search" placeholder="搜尋股票代號、名稱、產業" />
+            <div id="marketRows" class="card-list"></div>
+          </section>
+        </section>
+
+        <section id="health" class="panel">
+          <section class="block">
+            <h2>資料覆蓋率</h2>
+            <div id="coverageRows" class="list"></div>
+          </section>
+          <section class="block">
+            <h2>資料健康</h2>
+            <div id="healthRows" class="list"></div>
+          </section>
+        </section>
+
+        <footer class="footer">本系統為研究輔助，不構成投資建議。</footer>
+      </section>
+    </main>
+    <script src="/assets/app.js" type="module"></script>
+  </body>
+</html>

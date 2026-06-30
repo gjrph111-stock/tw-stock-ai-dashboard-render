@@ -1,0 +1,23 @@
+{
+  "status": "ok",
+  "source": "shioaji",
+  "stock_id": "2330",
+  "date": "2026-06-26T14:30:00+08:00",
+  "checked_at": "2026-06-28 23:07:14",
+  "open": 2360.0,
+  "high": 2370.0,
+  "low": 2325.0,
+  "close": 2340.0,
+  "volume": 242,
+  "total_volume": 39301,
+  "amount": 566280000,
+  "total_amount": 92260780000,
+  "average_price": 2347.58,
+  "change": -50.0,
+  "change_pct": -2.09,
+  "buy_price": 2335.0,
+  "buy_volume": 325.0,
+  "sell_price": 2340.0,
+  "sell_volume": 695,
+  "message": "Shioaji snapshot"
+}

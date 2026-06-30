@@ -1,0 +1,101 @@
+{
+  "updated_at": "14:16:30",
+  "items": [
+    {
+      "name": "加權指數",
+      "symbol": "^TWII",
+      "value": "46,125.91",
+      "delta": "+1,126.01｜+2.50%",
+      "change": 1126.01,
+      "change_pct": 2.5,
+      "date": "14:16:29",
+      "source": "Shioaji",
+      "status": "Shioaji 即時",
+      "updated_at": "14:16:29"
+    },
+    {
+      "name": "櫃買指數",
+      "symbol": "^TWOII",
+      "value": "426.97",
+      "delta": "+14.04｜+3.40%",
+      "change": 14.04,
+      "change_pct": 3.4,
+      "date": "14:16:29",
+      "source": "Shioaji",
+      "status": "Shioaji 即時",
+      "updated_at": "14:16:29"
+    },
+    {
+      "name": "台指期貨（日盤）",
+      "symbol": "IX0126.TW",
+      "value": "46,730.00",
+      "delta": "+1,174.00｜+2.58%",
+      "change": 1174.0,
+      "change_pct": 2.58,
+      "date": "14:16:29",
+      "source": "Shioaji",
+      "status": "Shioaji 即時",
+      "updated_at": "14:16:29"
+    },
+    {
+      "name": "台指電子盤（夜盤）",
+      "symbol": "IX0126.TW",
+      "value": "46,730.00",
+      "delta": "+1,174.00｜+2.58%",
+      "change": 1174.0,
+      "change_pct": 2.58,
+      "date": "14:16:29",
+      "source": "Shioaji",
+      "status": "Shioaji 即時",
+      "updated_at": "14:16:29"
+    },
+    {
+      "name": "那斯達克",
+      "symbol": "^IXIC",
+      "value": "25,820.15",
+      "delta": "+522.53｜+2.07%",
+      "change": 522.5280000000021,
+      "change_pct": 2.0655226142446623,
+      "date": "05:15:59",
+      "source": "Yahoo 即時",
+      "status": "即時更新",
+      "updated_at": "05:15:59"
+    },
+    {
+      "name": "道瓊",
+      "symbol": "^DJI",
+      "value": "52,182.74",
+      "delta": "+306.63｜+0.59%",
+      "change": 306.6299999999974,
+      "change_pct": 0.5910813281874786,
+      "date": "05:41:19",
+      "source": "Yahoo 即時",
+      "status": "即時更新",
+      "updated_at": "05:41:19"
+    }
+  ],
+  "weighted": {
+    "name": "加權指數",
+    "symbol": "^TWII",
+    "value": "46,125.91",
+    "delta": "+1,126.01｜+2.50%",
+    "change": 1126.01,
+    "change_pct": 2.5,
+    "date": "14:16:29",
+    "source": "Shioaji",
+    "status": "Shioaji 即時",
+    "updated_at": "14:16:29"
+  },
+  "otc": {
+    "name": "櫃買指數",
+    "symbol": "^TWOII",
+    "value": "426.97",
+    "delta": "+14.04｜+3.40%",
+    "change": 14.04,
+    "change_pct": 3.4,
+    "date": "14:16:29",
+    "source": "Shioaji",
+    "status": "Shioaji 即時",
+    "updated_at": "14:16:29"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "status": "ok",
+  "source": "shioaji",
+  "stock_id": "5347",
+  "date": "2026-06-26T14:30:00+08:00",
+  "checked_at": "2026-06-28 23:33:26",
+  "open": 215.0,
+  "high": 215.5,
+  "low": 200.0,
+  "close": 202.0,
+  "volume": 136,
+  "total_volume": 60649,
+  "amount": 27472000,
+  "total_amount": 12526574000,
+  "average_price": 206.55,
+  "change": -18.0,
+  "change_pct": -8.18,
+  "buy_price": 201.5,
+  "buy_volume": 75.0,
+  "sell_price": 202.0,
+  "sell_volume": 99,
+  "message": "Shioaji snapshot"
+}
