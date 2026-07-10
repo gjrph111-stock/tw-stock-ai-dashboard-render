@@ -151,4 +151,5 @@ def add_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data.loc[(data["recent_high"] > previous_20_high) & (data["recent_low"] > previous_20_low), "dow_trend"] = "高低點墊高"
     data.loc[(data["recent_high"] < previous_20_high) & (data["recent_low"] < previous_20_low), "dow_trend"] = "高低點下移"
 
+    data.attrs.update(df.attrs)
     return data

@@ -1,6 +1,6 @@
 # 台股 AI 技術分析儀表板 Local MVP
 
-這是一個 Windows 本機可執行的台股技術分析、持股風控與交易紀律輔助儀表板。系統使用 CSV 快取管理持股、觀察名單、新聞快訊與交易紀錄，並透過永豐 Shioaji / yfinance 抓取台股價格資料。
+這是一個 Windows 本機可執行的台股技術分析、持股風控與交易紀律輔助儀表板。系統使用 CSV 快取管理持股、觀察名單、新聞快訊與交易紀錄，並透過永豐 Shioaji / FinMind / yfinance 抓取或補強台股資料。
 
 本系統不做自動下單，不保證獲利，僅供研究與紀律輔助，不構成投資建議。
 
@@ -19,6 +19,7 @@
 11. 全市場資料補齊：可續跑批次補齊價格、財務、月營收、籌碼與個股摘要
 12. Netlify 手機版：手機優先、唯讀、PIN 驗證的私人行動儀表板
 13. Render 完整線上版：以 Streamlit 長駐 Web Service 提供互動儀表板，預設關閉實盤下單
+14. 市場雷達：使用本機個股即時快取、全市場摘要與既有快取產生產業強弱、主題篩選、資料來源比較，並整合大盤走勢與期權市場背景
 
 ## Windows 本機使用方式
 
@@ -145,6 +146,74 @@ npx netlify-cli deploy --build --prod
 
 注意：不要上傳 `.env`、token、chat id、憑證、原始 log；`mobile_site/private-data/` 已加入 `.gitignore`，部署時由 Netlify Function 的 `included_files` 讀取快照。
 
+## Netlify 互動選股網頁
+
+`picker_site/` 是獨立的互動式選股網站，適合部署成新的 Netlify project。它只使用公開快照資料與使用者瀏覽器本機儲存，不上傳你的實際持股、成本、股數、損益、券商庫存或交易紀錄。
+
+產生公開快照：
+
+```powershell
+python scripts\build_picker_public_snapshot.py
+```
+
+本機預覽：
+
+```powershell
+cd D:\CODEX\tw_stock_ai_dashboard_local\picker_site
+npx netlify-cli dev
+```
+
+部署時建議建立新的 Netlify site，例如 `tw-stock-picker-lab`，不要取代既有 PIN 私人手機快照版。公開資料位於 `picker_site/public/data/market-public.json`，使用者新增的自選股、買進區、停損、目標價與筆記只會存在自己的瀏覽器 `localStorage`。
+
+互動選股站目前採分頁式介面：總覽、個股分析、自選清單、每日推薦、AI 盯盤、Telegram、使用說明。風格參考同類型選股工具的資訊架構，但不複製品牌、Logo、原文案或素材。
+
+## 自動更新流程
+
+三個版本的更新方式不同：
+
+1. 本機 Streamlit：最完整，適合跑券商庫存、全市場補資料、手機快照與公開快照。
+2. Netlify 互動站：只更新公開快照並部署，不放私人資料。
+3. Render 完整線上版：用受 PIN 保護的環境變數與公開資料排程；實盤下單維持關閉。
+
+先用 dry-run 檢查要跑哪些步驟：
+
+```powershell
+python scripts\auto_refresh_pipeline.py --target local --dry-run
+python scripts\auto_refresh_pipeline.py --target picker --deploy --dry-run
+python scripts\auto_refresh_pipeline.py --target render-public --dry-run
+```
+
+本機註冊工作排程：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register_dashboard_auto_refresh.ps1
+cd D:\CODEX
+powershell -ExecutionPolicy Bypass -File scripts\register_telegram_tasks.ps1
+```
+
+排程分成三類：
+
+1. 本機資料更新：
+   - `CodexStockFullLocalRefresh1500`：週一到週五 15:00，更新本機快取，不主動推播。
+   - `CodexDashboardAfterSync`：週一到週五 15:45，執行本機盤後同步、增量補資料、重建私人手機快照與公開快照。
+2. Telegram 盤前 / 盤後：
+   - `CodexStockPreTelegram`：週一到週五 08:30，送出盤前純文字分段報告。
+   - `CodexStockAfterTelegram`：週一到週五 15:30，送出盤後純文字分段報告。
+   - `CodexStockIntradayMonitor`：每 5 分鐘檢查，腳本內限制盤中時段。
+3. 主題提醒與公開快照：
+   - `CodexStockThemeAlerts`：週一到週五 08:45，執行 `python run_analysis.py alerts --telegram`。
+   - `CodexPickerPublicDeploy`：週一到週五 20:30，重建公開快照並部署 Netlify 互動站。
+
+持股管理的「後台管理：提醒排程中心」可以檢查這些任務是否存在、下次執行時間與上次結果。排程中心只顯示安全摘要，不顯示 Telegram token、chat id、Shioaji key 或 `.env` 內容。
+
+Render PIN 若要設為 `0000`，請在 Render Environment Variables 將 `DASHBOARD_ACCESS_PIN_HASH` 設為：
+
+```text
+9af15b336e6a9619928537df30b2e6a2376569fcf9d7e773eccede65606529a0
+```
+
+不要把明碼 PIN 寫進 `.env`、程式碼或 README 以外的可執行設定檔。Render 的 `render.yaml` 也新增了 `tw-stock-public-refresh` cron job，排程為 UTC `12:30`，等於台灣時間 `20:30`，只執行公開資料更新路線。
+
 ## Render 完整線上版
 
 Netlify Functions 是事件式 serverless，不適合承載長駐 Streamlit。完整互動版請部署到 Render Web Service，Netlify 繼續保留為手機唯讀快照版。
@@ -213,13 +282,35 @@ SJ_CA_PASSWD=your_ca_password
 SJ_SIMULATION=true
 ENABLE_REAL_TRADING=false
 PRICE_DATA_SOURCE=auto
+FINMIND_API_TOKEN=your_finmind_api_token_optional
 ```
 
 說明：
 
-1. `PRICE_DATA_SOURCE=auto`：優先使用 Shioaji，失敗時自動改用 yfinance。
+1. `PRICE_DATA_SOURCE=auto`：優先使用 Shioaji，失敗時依序改用 FinMind、yfinance 與本機快取。
 2. `SJ_CA_PATH` / `SJ_CA_PASSWD`：第一階段行情不一定需要，未來帳務或下單才會用到。
-3. `.env`、憑證檔與 log 已加入 `.gitignore`，不要上傳到 GitHub。
+3. `FINMIND_API_TOKEN`：選填。設定後可補強台股價格、月營收、籌碼與 PER/PBR；沒有設定也不會讓系統崩潰。
+4. `.env`、憑證檔與 log 已加入 `.gitignore`，不要上傳到 GitHub。
+
+## FinMind 備援資料源
+
+FinMind 只作為台股資料補強與備援，不取代券商帳務或本機交易紀錄。
+
+1. 價格資料：Shioaji 無資料時，先嘗試 FinMind `TaiwanStockPrice`，再退回 yfinance 與本機快取。
+2. 月營收：TWSE / TPEX 月營收快取沒有該股時，嘗試用 FinMind `TaiwanStockMonthRevenue` 補單股資料。
+3. 籌碼：TWSE / TPEX 籌碼快取沒有該股時，嘗試用 FinMind 法人買賣超與融資融券補單股資料。
+4. 相對估值：FinMind `TaiwanStockPER` 會補 PER、PBR 與殖利率；DCF 仍需 EPS、營益率與現金流品質足夠才會顯示情境估值。
+5. 如果 FinMind 回傳配額限制，系統會保留既有快取並顯示資料提醒，不會硬編資料。
+6. 市場雷達：`pages/6_市場雷達.py` 使用本機個股即時快取、全市場摘要與既有快取；不可用的 sponsor-only 即時快照功能已移出主流程，並寫入 `data/market_radar_snapshot.csv`。
+7. 衍生性商品必要版：`modules/finmind_derivatives.py` 支援期貨、選擇權、三大法人、VIX 與商品總覽摘要，寫入 `data/finmind_derivatives_summary.csv`；未設定 token 或權限不足時只顯示資料不可用，不硬編資料。
+
+## 下一輪升級路線
+
+1. 資料來源儀表板：集中顯示 Shioaji、FinMind、yfinance、cache 的最新日期、可用性與缺口。
+2. 主題式看盤：市場雷達加入半導體、AI、PCB、記憶體、金融、ETF、持股與觀察名單快捷篩選。
+3. 助理任務中心：`/today` 整合大盤、美股半導體、市場雷達、持股風控、觀察名單與資料缺口。
+4. 自動化穩定化：盤後同步後自動重建市場雷達、手機快照與公開選股快照，並保存每步成功 / 失敗摘要。
+5. 線上版精簡互動：Netlify 公開站只放公開資料與瀏覽器本機自選股；Render 保留受 PIN 保護的完整互動版。
 
 ## 永豐帳務同步
 
@@ -329,15 +420,16 @@ python -m streamlit run app.py
 cd D:\CODEX\tw_stock_ai_dashboard_local
 ```
 
-### Shioaji 或 yfinance 抓不到資料
+### Shioaji、FinMind 或 yfinance 抓不到資料
 
 可能原因：
 
 1. 網路連線不穩
 2. 股票代號輸入錯誤
 3. Shioaji API Key / Secret 未設定或登入失敗
-4. Yahoo Finance 暫時沒有資料
-5. 該股票需要用 `.TWO` 上櫃格式，系統會自動嘗試 fallback
+4. FinMind token 未設定或 API 配額已達上限
+5. Yahoo Finance 暫時沒有資料
+6. 該股票需要用 `.TWO` 上櫃格式，系統會自動嘗試 fallback
 
 ## 核心投資規則
 
@@ -354,7 +446,7 @@ cd D:\CODEX\tw_stock_ai_dashboard_local
 
 ## 後續擴充方向
 
-- 資料健康中心：持續監控 Shioaji、月營收、籌碼、交易紀錄、Telegram 排程。
+- 資料健康中心：持續監控 Shioaji、FinMind、月營收、籌碼、交易紀錄、Telegram 排程。
 - 持股風控引擎：擴充單檔集中度、產業集中度、停損距離與最大可能損失。
 - 交易紀律回測：累積更多成交明細後，檢查哪些交易條件真的提升勝率。
 - AI 日報 v2：只整理系統已有資料，AI 不可用時使用本機規則版。

@@ -11,6 +11,12 @@ from modules.ui_components import dark_plotly_layout
 MARKET_COLORS = {
     "加權指數": "#2563eb",
     "櫃買指數": "#0f766e",
+    "台指期貨（日盤）": "#f97316",
+    "台指電子盤（夜盤）": "#fb923c",
+    "費城半導體": "#7c3aed",
+    "那斯達克": "#db2777",
+    "標普500": "#0891b2",
+    "道瓊": "#64748b",
 }
 
 
@@ -24,7 +30,7 @@ def _num(value: Any, default: float = 0.0) -> float:
 def build_market_trend_frame(items: list[dict], mode: str = "近 60 日漲跌幅 %") -> pd.DataFrame:
     rows = []
     value_field = "pct_change" if mode == "近 60 日漲跌幅 %" else "close"
-    for item in items[:2]:
+    for item in items:
         history = item.get("history")
         if history is None or history.empty:
             continue
@@ -45,15 +51,51 @@ def build_market_trend_frame(items: list[dict], mode: str = "近 60 日漲跌幅
     return pd.DataFrame(rows)
 
 
+def _item_change_pct(item: dict[str, Any], history: Any) -> float | None:
+    direct = pd.to_numeric(item.get("change_pct"), errors="coerce")
+    if not pd.isna(direct):
+        return float(direct)
+    if history is None or getattr(history, "empty", True) or len(history) < 2:
+        return None
+    latest = _num(history.iloc[-1].get("close"), 0)
+    previous = _num(history.iloc[-2].get("close"), 0)
+    if not previous:
+        return None
+    return (latest / previous - 1) * 100
+
+
+def _summarize_us_tech(items: list[dict]) -> dict[str, str]:
+    lookup = {str(item.get("name", "")): item for item in items}
+    sox = lookup.get("費城半導體", {})
+    nasdaq = lookup.get("那斯達克", {})
+    sox_change = _item_change_pct(sox, sox.get("history")) if sox else None
+    nasdaq_change = _item_change_pct(nasdaq, nasdaq.get("history")) if nasdaq else None
+    if sox_change is None and nasdaq_change is None:
+        return {"us_tech_status": "美股科技資料不足", "us_tech_detail": "費半 --｜那斯達克 --"}
+    available = [value for value in [sox_change, nasdaq_change] if value is not None]
+    avg_change = sum(available) / len(available)
+    if avg_change > 0.4:
+        status = "美股半導體偏強"
+    elif avg_change < -0.4:
+        status = "美股半導體偏弱"
+    else:
+        status = "美股科技震盪"
+    sox_text = "--" if sox_change is None else f"{sox_change:+.2f}%"
+    nasdaq_text = "--" if nasdaq_change is None else f"{nasdaq_change:+.2f}%"
+    return {"us_tech_status": status, "us_tech_detail": f"費半 {sox_text}｜那斯達克 {nasdaq_text}"}
+
+
 def summarize_market_trend(items: list[dict]) -> dict[str, Any]:
     summary = {}
     risk_count = 0
-    for item in items[:2]:
+    taiwan_index_names = {"加權指數", "櫃買指數"}
+    for item in items:
         name = item.get("name", "")
         history = item.get("history")
         if history is None or history.empty or len(history) < 25:
             summary[name] = {"status": "資料不足", "change20": "--", "ma20": "--"}
-            risk_count += 1
+            if name in taiwan_index_names:
+                risk_count += 1
             continue
         work = history.copy()
         work["ma20"] = pd.to_numeric(work["close"], errors="coerce").rolling(window=20, min_periods=5).mean()
@@ -67,7 +109,8 @@ def summarize_market_trend(items: list[dict]) -> dict[str, Any]:
             status = "趨勢偏多"
         elif close < ma20 and change20 < 0:
             status = "轉弱留意"
-            risk_count += 1
+            if name in taiwan_index_names:
+                risk_count += 1
         else:
             status = "區間震盪"
         summary[name] = {
@@ -86,7 +129,9 @@ def summarize_market_trend(items: list[dict]) -> dict[str, Any]:
     else:
         market_status = "正常觀察"
         chase_advice = "可觀察強勢股，但仍避免乖離過大追價。"
-    return {"items": summary, "market_status": market_status, "chase_advice": chase_advice}
+    output = {"items": summary, "market_status": market_status, "chase_advice": chase_advice}
+    output.update(_summarize_us_tech(items))
+    return output
 
 
 def build_market_trend_chart(items: list[dict], mode: str = "近 60 日漲跌幅 %", height: int = 430) -> go.Figure:

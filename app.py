@@ -9,9 +9,10 @@ from modules.data_health import build_data_health_report
 from modules.data_loader import get_data_path, read_csv_safe
 from modules.daily_sync import run_daily_sync
 from modules.home_summary import load_home_summary_fast
-from modules.market_chart import build_market_trend_chart, summarize_market_trend
-from modules.market_overview import get_market_snapshot, get_market_trend_items
+from modules.market_overview import get_market_snapshot
 from modules.personal_assistant import generate_assistant_brief, get_assistant_tool_registry
+from modules.recommendation_chip_dashboard import build_today_chip_tasks
+from modules.today_task_settings import read_today_task_settings
 from modules.telegram_bridge import (
     read_telegram_push_log,
     register_telegram_schedule,
@@ -74,17 +75,26 @@ def load_active_csv(filename: str, name_col: str = "stock_name") -> pd.DataFrame
     return filter_active_rows(data, "stock_id", name_col)
 
 
-def render_data_source_status(shioaji_status: dict) -> None:
-    section_header("資料來源狀態", "永豐 Shioaji 優先，失敗時自動降級到 yfinance。")
-    source_cols = st.columns(4)
+def render_data_source_status(shioaji_status: dict, finmind_status: dict | None = None) -> None:
+    finmind_status = finmind_status or {}
+    section_header("資料來源狀態", "永豐 Shioaji 優先；失敗時依序使用 FinMind、yfinance 與本機快取。")
+    source_cols = st.columns(5)
     with source_cols[0]:
         metric_card("Shioaji 登入", "可用" if shioaji_status.get("login_ok") else "未啟用", shioaji_status.get("message", ""), "tone-accent" if shioaji_status.get("login_ok") else "tone-warn")
     with source_cols[1]:
-        metric_card("行情來源", "Shioaji" if shioaji_status.get("quote_available") else "yfinance fallback", "auto 模式", "tone-accent" if shioaji_status.get("quote_available") else "tone-warn")
+        fallback_text = "Shioaji" if shioaji_status.get("quote_available") else "FinMind / yfinance fallback"
+        metric_card("行情來源", fallback_text, "PRICE_DATA_SOURCE=auto", "tone-accent" if shioaji_status.get("quote_available") else "tone-warn")
     with source_cols[2]:
         ca_value = "啟用成功" if shioaji_status.get("ca_ok") else ("檔案已找到" if shioaji_status.get("ca_available") else "未啟用")
         metric_card("憑證狀態", ca_value, shioaji_status.get("ca_message") or "行情不需 CA；下單/帳務才需要", "tone-accent" if shioaji_status.get("ca_ok") else "tone-warn")
     with source_cols[3]:
+        metric_card(
+            "FinMind 備援",
+            finmind_status.get("status", "未設定"),
+            finmind_status.get("message", "FinMind token 未設定時只使用既有資料源。"),
+            "tone-accent" if finmind_status.get("token_configured") else "tone-muted",
+        )
+    with source_cols[4]:
         trading_text = "實盤下單關閉" if not shioaji_status.get("real_trading_enabled") else "實盤下單開啟"
         metric_card("交易保護", trading_text, "首頁不提供下單按鈕", "tone-warn" if shioaji_status.get("real_trading_enabled") else "tone-accent")
 
@@ -125,8 +135,14 @@ assistant_dont_do = home_summary.get("dont_do", [])
 watch_focus = home_summary.get("watch_focus", [])
 data_health_rows = home_summary.get("data_health_rows", [])
 shioaji_status = home_summary.get("shioaji_status", {})
+finmind_status = home_summary.get("finmind_status", {})
 intraday_status = home_summary.get("intraday_status", {})
 market_snapshot_summary = home_summary.get("market_snapshot", {})
+market_radar_summary = home_summary.get("market_radar", {})
+today_task_settings = read_today_task_settings()
+today_task_order = today_task_settings.get("custom_order", [])
+if "籌碼燈號建議" not in today_task_order:
+    today_task_order = [*today_task_order, "籌碼燈號建議"]
 
 section_header("每日決策入口", "首頁只保留今天最該先看的資訊；完整資料請進各功能頁。", "Home")
 decision_cols = st.columns(4)
@@ -168,18 +184,57 @@ with priority_cols[1]:
     for index, item in enumerate(discipline_items, start=1):
         rank_card(index, item, "紀律", "違反條件就不出手", "避開", "tone-warn")
 
-section_header("個人投資助理工作台", "先補資料、控風險，再看買進區；助理只做研究排序，不做下單指令。")
-assistant_cols = st.columns([1.1, 0.9])
-with assistant_cols[0]:
-    compact_panel_title("今日行動任務", "資料缺口、持股風控與觀察候選")
-    for index, item in enumerate(priority_rows[:6], start=1):
-        status = str(item.get("status", "需確認"))
-        tone = "tone-warn" if status not in {"正常", "無重大急件", "可追蹤"} else "tone-accent"
-        rank_card(index, item.get("title", "任務"), status, f"{item.get('reason', '')}｜{item.get('next_step', '')}", "任務", tone)
-with assistant_cols[1]:
-    compact_panel_title("助理不做清單", "避免衝動交易")
-    for index, item in enumerate(assistant_dont_do[:5], start=1):
-        rank_card(index, item, "禁止", "違反條件就不出手", "風控", "tone-warn")
+section_header("今日任務中心", "先補資料、控風險，再看買進區；助理只做研究排序，不做下單指令。")
+st.caption(f"任務排序：{today_task_settings.get('preset', '持股優先')}｜可到持股管理後台調整。")
+task_cols = st.columns(2)
+task_card_index = 0
+for section_name in today_task_order:
+    with task_cols[task_card_index % 2]:
+        if section_name == "持股風控":
+            compact_panel_title("持股風控", "資料缺口與持股風險優先")
+            if not priority_rows:
+                empty_state("目前沒有需要優先處理的持股風控。")
+            for index, item in enumerate(priority_rows[:4], start=1):
+                status = str(item.get("status", "需確認"))
+                tone = "tone-warn" if status not in {"正常", "無重大急件", "可追蹤"} else "tone-accent"
+                rank_card(index, item.get("title", "任務"), status, f"{item.get('reason', '')}｜{item.get('next_step', '')}", "持股", tone)
+        elif section_name == "重大新聞":
+            compact_panel_title("重大新聞", "只顯示快取摘要")
+            news_row = next((row for row in data_health_rows if row.get("name") == "重大新聞雷達"), {})
+            rank_card(1, news_row.get("name", "重大新聞雷達"), news_row.get("status", "資料不足"), news_row.get("detail", "請到操盤雷達查看來源與受影響股票。"), "新聞", "tone-warn" if news_row.get("status") != "ok" else "tone-accent")
+        elif section_name == "市場背景":
+            compact_panel_title("市場背景", "大盤與市場雷達摘要")
+            rank_card(1, "市場快照", market_snapshot_summary.get("status", "資料不足"), f"{market_snapshot_summary.get('updated_at') or market_snapshot_summary.get('last_modified', '時間不明')}", "市場", "tone-accent" if market_snapshot_summary.get("status") == "已建立" else "tone-warn")
+            rank_card(2, "市場雷達", market_radar_summary.get("status", "資料不足"), market_radar_summary.get("detail", "到市場雷達頁更新。"), "市場", "tone-accent" if market_radar_summary.get("status") == "已建立" else "tone-warn")
+        elif section_name == "族群回測":
+            compact_panel_title("族群回測", "新聞 × 資金 × 股價反應")
+            rank_card(1, "族群回測", "快取摘要", "完整事件數、勝率與 1/3/5 日反應請到市場雷達查看。", "回測", "tone-muted")
+        elif section_name == "籌碼燈號建議":
+            compact_panel_title("籌碼燈號建議", "推薦調權與推播抑制依據")
+            for index, item in enumerate(build_today_chip_tasks(limit=3), start=1):
+                tone = "tone-warn" if item.get("status") == "風控優先" else "tone-accent" if item.get("status") == "追蹤候選" else "tone-muted"
+                rank_card(index, item.get("title", "籌碼任務"), item.get("status", "資料不足"), f"{item.get('reason', '')}｜{item.get('next_step', '')}", "籌碼", tone)
+        elif section_name == "觀察名單":
+            compact_panel_title("觀察名單", "候選不是買進訊號")
+            if not watch_focus:
+                empty_state("目前沒有可顯示的觀察候選。")
+            for index, item in enumerate(watch_focus[:3], start=1):
+                rank_card(index, f"{item.get('stock_name')} {item.get('stock_id')}", item.get("status", "資料不足"), f"買進區 {item.get('buy_zone', '資料不足')}｜不能買：{item.get('missing', '')}", "觀察", "tone-accent" if item.get("status") == "可列入買進準備" else "tone-warn")
+        elif section_name == "資料健康":
+            compact_panel_title("資料健康", "首頁只讀快取摘要")
+            for index, row in enumerate(data_health_rows[:3], start=1):
+                tone = "tone-accent" if row.get("status") in {"正常", "ok", "已建立"} else "tone-warn"
+                rank_card(index, row.get("name", "資料"), row.get("status", "資料不足"), f"{row.get('freshness', '')}｜{row.get('detail', '')}", row.get("source", ""), tone)
+        elif section_name == "交易紀律":
+            compact_panel_title("交易紀律", "不符合條件不出手")
+            discipline_items = ["沒有停損價不進場", "技術分未更新不追價", "新聞題材不當買點"]
+            for index, item in enumerate(discipline_items, start=1):
+                rank_card(index, item, "紀律", "違反條件就不出手", "風控", "tone-warn")
+        elif section_name == "今日不要做":
+            compact_panel_title("今日不要做", "避免衝動交易")
+            for index, item in enumerate(assistant_dont_do[:4], start=1):
+                rank_card(index, item, "禁止", "違反條件就不出手", "風控", "tone-warn")
+    task_card_index += 1
 
 section_header("買前候選快覽", "直接讀取已補齊的觀察排行：買進區、風險報酬、等待條件與不能買原因。")
 if not watch_focus:
@@ -228,16 +283,15 @@ with st.expander("助理問答指令", expanded=False):
                 badges=["GitHub 借鏡"],
             )
 
-section_header("市場總覽", "報價卡讀即時快取；走勢圖改成需要時才載入，避免首頁首次開啟過慢。")
-market_actions = st.columns([1, 1, 2])
+section_header("市場總覽", "首頁只顯示即時快取摘要；完整大盤走勢圖已移到市場雷達頁。")
+market_actions = st.columns([1, 2])
 with market_actions[0]:
     refresh_quotes = st.button("刷新即時報價", width="stretch")
 with market_actions[1]:
-    load_trend = st.button("載入市場走勢", width="stretch")
-with market_actions[2]:
     st.caption(
         f"市場快照：{market_snapshot_summary.get('status', '資料不足')}｜"
         f"{market_snapshot_summary.get('updated_at') or market_snapshot_summary.get('last_modified', '時間不明')}｜"
+        f"市場雷達：{market_radar_summary.get('detail', '尚未建立')}｜"
         "市場資料只做風控背景。"
     )
 
@@ -246,33 +300,8 @@ if refresh_quotes:
 else:
     render_live_market_cards()
 
-market_cols = st.columns([1.35, 0.85])
-with market_cols[0]:
-    if load_trend:
-        trend_items = get_market_trend_items(force_refresh=True)
-        market_mode = st.radio("市場圖模式", ["近 60 日漲跌幅 %", "指數原始值"], horizontal=True, label_visibility="collapsed")
-        market_fig = build_market_trend_chart(trend_items, mode=market_mode)
-        if not market_fig.data:
-            empty_state("走勢資料不足：即時報價可用，但目前抓不到加權/櫃買歷史資料。")
-        else:
-            st.plotly_chart(market_fig, width="stretch", config={"displayModeBar": True, "responsive": True})
-    else:
-        empty_state("首頁先顯示即時報價卡；需要看趨勢時再按「載入市場走勢」。")
-with market_cols[1]:
-    if load_trend:
-        market_trend = summarize_market_trend(trend_items)
-        weighted = market_trend.get("items", {}).get("加權指數", {})
-        otc = market_trend.get("items", {}).get("櫃買指數", {})
-        metric_card("加權 20 日", weighted.get("status", "資料不足"), weighted.get("change20", "--"), "tone-accent" if weighted.get("status") == "趨勢偏多" else "tone-warn")
-        metric_card("櫃買 20 日", otc.get("status", "資料不足"), otc.get("change20", "--"), "tone-accent" if otc.get("status") == "趨勢偏多" else "tone-warn")
-        metric_card("市場狀態", market_trend.get("market_status", "資料不足"), "MA20 與 20 日變化", "tone-warn" if market_trend.get("market_status") != "正常觀察" else "tone-accent")
-        metric_card("追價提醒", "避免追高", market_trend.get("chase_advice", ""), "tone-warn")
-    else:
-        metric_card("走勢圖", "未載入", "按鈕觸發，首頁不自動抓歷史資料", "tone-muted")
-        metric_card("追價提醒", "避免追高", "指數短線波動只作背景，不直接追價。", "tone-warn")
-
 section_header("即時看盤狀態", "行情快照與盤中監控分開顯示；非盤中顯示待命，不代表功能失敗。")
-live_cols = st.columns(4)
+live_cols = st.columns(5)
 with live_cols[0]:
     metric_card(
         "Shioaji",
@@ -295,6 +324,13 @@ with live_cols[2]:
         "tone-accent" if intraday_status.get("state") == "已排程" else "tone-warn",
     )
 with live_cols[3]:
+    metric_card(
+        "市場雷達",
+        market_radar_summary.get("status", "資料不足"),
+        market_radar_summary.get("detail", "到市場雷達頁更新"),
+        "tone-accent" if market_radar_summary.get("status") == "已建立" else "tone-warn",
+    )
+with live_cols[4]:
     metric_card(
         "下次排程",
         intraday_status.get("next_run") or "未設定",
@@ -336,19 +372,23 @@ for index, row in enumerate(portfolio_risk.get("rows", [])[:4], start=1):
             tone="tone-warn" if row.get("risk_status") in {"風控優先", "減碼觀察"} else "tone-accent",
         )
 
-section_header("主要功能入口", "完整操作分散到對應頁面，首頁不再塞維護與診斷流程。")
-flow_cols = st.columns(4)
+section_header("主要功能入口", "首頁只保留主流程入口；資料來源、提醒規則與交易檢討已整併到對應頁面。")
+flow_cols = st.columns(3)
 with flow_cols[0]:
-    render_entry_card("持股管理", "交易紀律、曝險、損益、帳務同步與交易維護。", "上方導覽：持股管理", "Portfolio")
+    render_entry_card("持股管理", "實際持股、提醒規則、交易檢討、帳務同步與交易維護。", "上方導覽：持股管理", "Portfolio")
 with flow_cols[1]:
     render_entry_card("觀察名單", "觀察排行、買進觀察、缺少確認條件。", "上方導覽：觀察名單", "Watchlist")
 with flow_cols[2]:
     render_entry_card("個股分析", "完整走勢圖、技術策略、基本面與籌碼。", "上方導覽：個股分析", "Stock")
-with flow_cols[3]:
-    render_entry_card("操盤雷達", "事件影響、題材優先序、持股與觀察名單關聯。", "上方導覽：操盤雷達", "Radar")
+
+ops_cols = st.columns(2)
+with ops_cols[0]:
+    render_entry_card("市場雷達", "大盤走勢、產業強弱、主題篩選、資料來源與期權背景。", "上方導覽：市場雷達", "Radar")
+with ops_cols[1]:
+    render_entry_card("操盤雷達", "重大新聞、事件影響、題材優先序與漏抓檢查。", "上方導覽：操盤雷達", "Radar")
 
 with st.expander("後台管理：資料、推播、同步與助理預覽", expanded=False):
-    render_data_source_status(shioaji_status)
+    render_data_source_status(shioaji_status, finmind_status)
 
     section_header("資料新鮮度", f"快取摘要 {home_summary.get('generated_at', '--')}")
     for index, row in enumerate(home_summary.get("freshness_rows", [])[:8], start=1):
@@ -446,8 +486,8 @@ with st.expander("後台管理：資料、推播、同步與助理預覽", expan
     section_header("後台入口說明", "首頁只提供入口；完整流程在對應頁面操作。")
     doc_cols = st.columns(3)
     with doc_cols[0]:
-        render_record_card("持股完整資料", "請到持股管理", {"內容": "交易維護、損益、風控矩陣、完整診斷"}, badges=["Portfolio"])
+        render_record_card("持股完整資料", "請到持股管理", {"內容": "交易維護、損益、提醒規則、交易檢討"}, badges=["Portfolio"])
     with doc_cols[1]:
         render_record_card("觀察與新聞", "請到觀察名單 / 操盤雷達", {"內容": "觀察排行、題材優先序、新聞關聯"}, badges=["Research"])
     with doc_cols[2]:
-        render_record_card("資料與推播", "留在後台管理", {"內容": "資料來源、同步、Telegram 預覽"}, badges=["Ops"])
+        render_record_card("資料與推播", "請到市場雷達 / 首頁後台", {"內容": "資料來源比較、同步、Telegram 預覽"}, badges=["Ops"])

@@ -173,6 +173,8 @@ def build_portfolio_risk_report(holdings: pd.DataFrame | None = None) -> dict[st
             {
                 "stock_id": stock_id,
                 "stock_name": stock_name,
+                "asset_type": asset.get("asset_type", "active"),
+                "asset_label": "金融股" if asset.get("is_financial") else "一般股票",
                 "industry": _industry(stock_id),
                 "shares": shares,
                 "cost_price": cost_price,

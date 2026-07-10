@@ -35,6 +35,8 @@ CHIP_COLUMNS = [
 
 CAPITAL_ROTATION_COLUMNS = [
     "industry",
+    "sub_industry",
+    "theme_group",
     "foreign_net",
     "trust_net",
     "dealer_net",
@@ -48,6 +50,51 @@ CAPITAL_ROTATION_COLUMNS = [
     "top_stocks",
     "risk_note",
 ]
+
+
+MEMORY_IDS = {"2344", "2408", "2337"}
+FOUNDRY_IDS = {"2330", "2303", "6770", "5347"}
+IC_DESIGN_IDS = {"2454", "2379", "3034", "3443", "4966", "5274", "6531"}
+
+SUB_INDUSTRY_RULES = [
+    ("記憶體", "記憶體", MEMORY_IDS, ["華邦", "南亞科", "旺宏", "記憶體", "DRAM", "NAND", "Flash"]),
+    ("晶圓代工", "半導體", FOUNDRY_IDS, ["台積電", "聯電", "力積電", "世界", "晶圓代工"]),
+    ("IC 設計", "半導體", IC_DESIGN_IDS, ["聯發科", "瑞昱", "創意", "世芯", "矽力", "原相", "IC設計", "IC 設計"]),
+    ("封測", "半導體", set(), ["日月光", "矽格", "京元電", "頎邦", "力成", "南茂", "華泰", "封測"]),
+    ("設備材料", "半導體", set(), ["漢唐", "亞翔", "帆宣", "弘塑", "家登", "中砂", "崇越", "辛耘", "設備", "材料"]),
+    ("AI 伺服器", "AI 供應鏈", {"2382", "3231", "2356", "2317", "6669", "2376", "2377"}, ["廣達", "緯創", "英業達", "鴻海", "神達", "技嘉", "微星", "AI伺服器", "AI 伺服器"]),
+    ("散熱", "AI 供應鏈", set(), ["奇鋐", "雙鴻", "建準", "健策", "散熱"]),
+    ("電源", "AI 供應鏈", set(), ["台達電", "光寶科", "康舒", "群電", "電源"]),
+    ("光通訊", "AI 供應鏈", set(), ["光聖", "聯鈞", "上詮", "波若威", "華星光", "眾達", "光通訊"]),
+    ("PCB / 載板", "AI 供應鏈", set(), ["欣興", "景碩", "南電", "臻鼎", "健鼎", "金像電", "台光電", "PCB", "載板", "印刷電路板"]),
+]
+
+
+def classify_capital_rotation_theme(stock_id: str, stock_name: str = "", industry: str = "") -> dict[str, str]:
+    clean_id = normalize_stock_id(stock_id)
+    name_text = str(stock_name or "")
+    industry_text = str(industry or "")
+    search_text = f"{clean_id} {name_text} {industry_text}"
+    for sub_industry, theme_group, stock_ids, keywords in SUB_INDUSTRY_RULES:
+        if clean_id in stock_ids or any(keyword and keyword in search_text for keyword in keywords):
+            return {"sub_industry": sub_industry, "theme_group": theme_group}
+    if "金融" in industry_text:
+        return {"sub_industry": "金融", "theme_group": "金融"}
+    if clean_id.startswith("00") or "ETF" in industry_text.upper() or "ETF" in name_text.upper():
+        return {"sub_industry": "ETF", "theme_group": "ETF"}
+    if "電子零組件" in industry_text:
+        return {"sub_industry": "電子零組件", "theme_group": "電子"}
+    if "電腦" in industry_text or "週邊" in industry_text:
+        return {"sub_industry": "電腦週邊", "theme_group": "電子"}
+    if "光電" in industry_text:
+        return {"sub_industry": "光電", "theme_group": "電子"}
+    if "航運" in industry_text:
+        return {"sub_industry": "航運", "theme_group": "傳產"}
+    if "生技" in industry_text:
+        return {"sub_industry": "生技", "theme_group": "生技"}
+    if "半導體" in industry_text:
+        return {"sub_industry": "半導體其他", "theme_group": "半導體"}
+    return {"sub_industry": industry_text or "未分類", "theme_group": industry_text or "未分類"}
 
 
 def chip_cache_path():
@@ -227,6 +274,117 @@ def merge_chip_frames(inst: pd.DataFrame, margin: pd.DataFrame, source: str) -> 
     return data[CHIP_COLUMNS]
 
 
+def _latest_by_date(data: pd.DataFrame) -> pd.DataFrame:
+    if data is None or data.empty:
+        return pd.DataFrame()
+    work = data.copy()
+    if "date" in work.columns:
+        work["_date"] = pd.to_datetime(work["date"], errors="coerce")
+        work = work.sort_values("_date")
+    return work.tail(1)
+
+
+def normalize_finmind_chip_rows(
+    institutional: pd.DataFrame,
+    margin: pd.DataFrame,
+    stock_id: str,
+    stock_name: str = "",
+    market: str = "",
+) -> pd.DataFrame:
+    clean_id = normalize_stock_id(stock_id)
+    if not clean_id:
+        return pd.DataFrame(columns=CHIP_COLUMNS)
+    stock_name = stock_name or resolve_stock_name(clean_id, clean_id)
+    foreign_net = trust_net = dealer_net = 0.0
+    trade_date = ""
+    if institutional is not None and not institutional.empty:
+        inst = institutional.copy().fillna("")
+        if "stock_id" in inst.columns:
+            inst = inst[inst["stock_id"].astype(str).map(normalize_stock_id) == clean_id]
+        if "date" in inst.columns and not inst.empty:
+            trade_date = str(inst["date"].iloc[-1])
+        for _, row in inst.iterrows():
+            name = str(row.get("name", "")).strip().lower()
+            net = parse_number(row.get("buy")) - parse_number(row.get("sell"))
+            if "foreign" in name:
+                foreign_net += net
+            elif "investment_trust" in name or "trust" in name:
+                trust_net += net
+            elif "dealer" in name:
+                dealer_net += net
+    institutional_net = foreign_net + trust_net + dealer_net
+
+    margin_balance = margin_change = short_balance = short_change = 0.0
+    margin_latest = _latest_by_date(margin)
+    if margin_latest is not None and not margin_latest.empty:
+        row = margin_latest.iloc[-1].to_dict()
+        trade_date = trade_date or str(row.get("date", ""))
+        margin_balance = parse_number(row.get("MarginPurchaseTodayBalance", row.get("margin_balance", 0)))
+        margin_prev = parse_number(row.get("MarginPurchaseYesterdayBalance", row.get("MarginPurchasePreviousBalance", 0)))
+        short_balance = parse_number(row.get("ShortSaleTodayBalance", row.get("short_balance", 0)))
+        short_prev = parse_number(row.get("ShortSaleYesterdayBalance", row.get("ShortSalePreviousBalance", 0)))
+        margin_change = margin_balance - margin_prev if margin_prev else parse_number(row.get("MarginPurchaseChange", row.get("margin_change", 0)))
+        short_change = short_balance - short_prev if short_prev else parse_number(row.get("ShortSaleChange", row.get("short_change", 0)))
+
+    data = pd.DataFrame(
+        [
+            {
+                "stock_id": clean_id,
+                "stock_name": stock_name,
+                "market": market,
+                "trade_date": trade_date,
+                "foreign_net": foreign_net,
+                "trust_net": trust_net,
+                "dealer_net": dealer_net,
+                "institutional_net": institutional_net,
+                "margin_balance": margin_balance,
+                "margin_change": margin_change,
+                "short_balance": short_balance,
+                "short_change": short_change,
+                "status": "ok",
+                "source": "FinMind chip fallback",
+                "updated_at": now_text(),
+            }
+        ],
+        columns=CHIP_COLUMNS,
+    )
+    return data.fillna("")
+
+
+def refresh_finmind_chip_for_stock(stock_id: str) -> tuple[pd.DataFrame, str]:
+    clean_id = normalize_stock_id(stock_id)
+    if not clean_id:
+        return read_chip_cache(), "股票代號空白"
+    try:
+        from modules.finmind_client import fetch_finmind_dataset
+    except Exception as exc:
+        return read_chip_cache(), f"FinMind 模組不可用：{type(exc).__name__}"
+    start = (date.today() - timedelta(days=14)).isoformat()
+    end = date.today().isoformat()
+    institutional, inst_status = fetch_finmind_dataset("TaiwanStockInstitutionalInvestorsBuySell", data_id=clean_id, start_date=start, end_date=end)
+    margin, margin_status = fetch_finmind_dataset("TaiwanStockMarginPurchaseShortSale", data_id=clean_id, start_date=start, end_date=end)
+    master = lookup_stock(clean_id) or {}
+    row = normalize_finmind_chip_rows(
+        institutional,
+        margin,
+        stock_id=clean_id,
+        stock_name=resolve_stock_name(clean_id, clean_id),
+        market=str(master.get("market", "")),
+    )
+    has_signal = not row.empty and (
+        parse_number(row.iloc[0].get("institutional_net", 0)) != 0
+        or parse_number(row.iloc[0].get("margin_balance", 0)) != 0
+        or parse_number(row.iloc[0].get("short_balance", 0)) != 0
+    )
+    if not has_signal:
+        return read_chip_cache(), f"FinMind 籌碼無資料：法人={inst_status.get('message', '')}；融資券={margin_status.get('message', '')}"
+    existing = read_chip_cache()
+    data = pd.concat([existing, row], ignore_index=True)
+    data = data.drop_duplicates("stock_id", keep="last").sort_values("stock_id").reset_index(drop=True)
+    save_csv_safe(data[CHIP_COLUMNS], chip_cache_path())
+    return data[CHIP_COLUMNS], "FinMind 籌碼備援已更新"
+
+
 def refresh_chip_cache() -> tuple[pd.DataFrame, dict[str, str]]:
     twse_inst, twse_inst_status = fetch_twse_t86_recent()
     tpex_inst, tpex_inst_status = fetch_tpex_institutional()
@@ -268,6 +426,10 @@ def get_chip_summary(stock_id: str, allow_refresh: bool = True) -> dict[str, Any
 
     matched = data[data["stock_id"].astype(str) == stock_id] if not data.empty else pd.DataFrame()
     master = lookup_stock(stock_id) or {}
+    if matched.empty and allow_refresh:
+        data, finmind_status = refresh_finmind_chip_for_stock(stock_id)
+        statuses["finmind"] = finmind_status
+        matched = data[data["stock_id"].astype(str) == stock_id] if not data.empty else pd.DataFrame()
     if matched.empty:
         return {
             "stock_id": stock_id,
@@ -351,15 +513,25 @@ def build_capital_rotation_rows(
     merged = pd.merge(chip, master[["stock_id", "stock_name", "industry"]], on="stock_id", how="left", suffixes=("", "_master"))
     merged["stock_name"] = merged["stock_name"].fillna("").where(merged["stock_name"].fillna("") != "", merged.get("stock_name_master", "").fillna(""))
     merged["industry"] = merged["industry"].fillna("").replace("", "未分類")
+    themes = merged.apply(
+        lambda row: classify_capital_rotation_theme(row.get("stock_id", ""), row.get("stock_name", ""), row.get("industry", "")),
+        axis=1,
+    )
+    merged["sub_industry"] = [item.get("sub_industry", "未分類") for item in themes]
+    merged["theme_group"] = [item.get("theme_group", "未分類") for item in themes]
 
     numeric_cols = ["foreign_net", "trust_net", "dealer_net", "institutional_net", "margin_change"]
     for column in numeric_cols:
         merged[column] = pd.to_numeric(merged[column], errors="coerce").fillna(0)
+    missing_institutional = merged["institutional_net"] == 0
+    component_total = merged["foreign_net"] + merged["trust_net"] + merged["dealer_net"]
+    merged.loc[missing_institutional & (component_total != 0), "institutional_net"] = component_total
 
     watch_ids = _stock_id_set(watchlist)
     holding_ids = _stock_id_set(holdings)
     rows: list[dict[str, Any]] = []
-    for industry, group in merged.groupby("industry", dropna=False):
+    for group_key, group in merged.groupby(["industry", "sub_industry", "theme_group"], dropna=False):
+        industry, sub_industry, theme_group = group_key
         foreign_net = float(group["foreign_net"].sum())
         trust_net = float(group["trust_net"].sum())
         dealer_net = float(group["dealer_net"].sum())
@@ -388,6 +560,8 @@ def build_capital_rotation_rows(
         rows.append(
             {
                 "industry": str(industry or "未分類"),
+                "sub_industry": str(sub_industry or "未分類"),
+                "theme_group": str(theme_group or "未分類"),
                 "foreign_net": round(foreign_net, 2),
                 "trust_net": round(trust_net, 2),
                 "dealer_net": round(dealer_net, 2),

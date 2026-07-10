@@ -1,0 +1,12 @@
+{
+  "name": "tw-stock-picker-lab",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "netlify dev",
+    "check": "node --check public/assets/app.js"
+  },
+  "devDependencies": {
+    "netlify-cli": "^17.38.1"
+  }
+}

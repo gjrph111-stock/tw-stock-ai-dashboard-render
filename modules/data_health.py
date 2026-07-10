@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,15 +11,11 @@ from modules.broker_account import read_broker_account_cache, read_broker_positi
 from modules.cnyes_openapi import cnyes_openapi_status
 from modules.data_loader import get_data_path, read_csv_safe
 from modules.decision_center import inspect_watchlist_cache_completeness, read_watchlist_rank_cache
+from modules.schedule_center import build_schedule_center_rows, summarize_schedule_center
 from modules.shioaji_client import get_shioaji_status
 
 
 HEALTH_COLUMNS = ["name", "status", "freshness", "last_updated", "detail", "source"]
-TASK_NAMES = [
-    "CodexStockPreTelegram",
-    "CodexStockAfterTelegram",
-    "CodexStockIntradayMonitor",
-]
 CODEX_ROOT = Path(__file__).resolve().parents[2]
 PORTFOLIO_JSON_PATH = CODEX_ROOT / "portfolio.json"
 
@@ -275,6 +270,31 @@ def _cnyes_openapi_health() -> dict[str, Any]:
     }
 
 
+def _finmind_health() -> dict[str, Any]:
+    try:
+        from modules.finmind_client import finmind_status
+
+        status = finmind_status(check_usage=False)
+    except Exception as exc:
+        return {
+            "name": "FinMind 備援",
+            "status": "不可用",
+            "freshness": "即時檢查",
+            "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "detail": f"FinMind 模組讀取失敗：{type(exc).__name__}",
+            "source": "FINMIND_API_TOKEN",
+        }
+    configured = bool(status.get("token_configured"))
+    return {
+        "name": "FinMind 備援",
+        "status": "正常" if configured else "未授權",
+        "freshness": "即時檢查",
+        "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "detail": status.get("message", "FinMind 狀態不明"),
+        "source": "FINMIND_API_TOKEN",
+    }
+
+
 def _full_market_coverage_health() -> dict[str, Any]:
     try:
         from modules.full_market_sync import coverage_summary
@@ -314,32 +334,19 @@ def _full_market_coverage_health() -> dict[str, Any]:
 
 
 def _telegram_schedule_health() -> dict[str, Any]:
-    existing = 0
-    missing: list[str] = []
-    for task in TASK_NAMES:
-        try:
-            completed = subprocess.run(
-                ["schtasks", "/Query", "/TN", task],
-                capture_output=True,
-                text=True,
-                timeout=8,
-                check=False,
-                encoding="utf-8",
-                errors="replace",
-            )
-            if completed.returncode == 0:
-                existing += 1
-            else:
-                missing.append(task)
-        except Exception:
-            missing.append(task)
-    status = "正常" if not missing else "需設定"
+    try:
+        rows = build_schedule_center_rows()
+        summary = summarize_schedule_center(rows)
+    except Exception:
+        summary = {"status": "資料不足", "registered": 0, "total": 0, "missing": 0}
+    status_text = str(summary.get("status", "資料不足"))
+    status = "正常" if status_text == "全部已註冊" else "部分可用" if status_text == "部分已註冊" else "不可用" if status_text == "不支援" else "需設定"
     return {
-        "name": "Telegram 排程",
+        "name": "提醒排程中心",
         "status": status,
-        "freshness": f"{existing}/{len(TASK_NAMES)}",
+        "freshness": f"{summary.get('registered', 0)}/{summary.get('total', 0)}",
         "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "detail": "已建立固定推播排程" if not missing else f"缺 {len(missing)} 個排程",
+        "detail": f"{status_text}；缺 {summary.get('missing', 0)} 個排程",
         "source": "Windows 工作排程",
     }
 
@@ -374,8 +381,15 @@ def build_data_health_report(check_shioaji: bool = True) -> dict[str, Any]:
         _price_cache_quality_health(),
         _file_health("月營收", "monthly_revenue_cache.csv", 24 * 45, ["stock_id", "revenue_month", "yoy_pct", "mom_pct"]),
         _file_health("籌碼快取", "chip_cache.csv", 24 * 5, ["stock_id"]),
+        _file_health("400張大戶快取", "major_holder_cache.csv", 24 * 14, ["stock_id", "date", "holders_400_lot", "holders_400_lot_change"]),
         _file_health("股票主檔", "stock_master.csv", 24 * 30, ["stock_id", "stock_name", "market", "industry"]),
         _full_market_coverage_health(),
+        _file_health("市場雷達快取", "market_radar_snapshot.csv", 24, ["stock_id", "industry", "change_pct", "amount", "source"]),
+        _file_health("族群回測快取", "theme_backtest_results.csv", 24 * 7, ["event_id", "topic", "stock_id", "return_3d_pct", "data_status"]),
+        _file_health("提醒成效快取", "alert_effectiveness_results.csv", 24 * 7, ["created_at", "stock_id", "alert_type", "return_3d_pct", "data_status"]),
+        _file_health("推薦成效快取", "watchlist_recommendation_effectiveness.csv", 24 * 7, ["generated_at", "stock_id", "return_3d_pct", "data_status"]),
+        _json_file_health("推薦調權快取", "recommendation_weight_adjustments.json", 24 * 7),
+        _file_health("FinMind 衍生性商品快取", "finmind_derivatives_summary.csv", 24, ["date", "category", "product_id", "source_status"]),
         _file_health("觀察名單", "watchlist.csv", 24 * 14, ["stock_id", "stock_name"]),
         _watchlist_rank_health(),
         _file_health("觀察決策紀錄", "watchlist_decision_log.csv", 24 * 7, ["logged_at", "stock_id", "status", "buy_zone"]),
@@ -384,6 +398,7 @@ def build_data_health_report(check_shioaji: bool = True) -> dict[str, Any]:
         _json_file_health("市場即時快照", "realtime_market_snapshot.json", 1),
         _realtime_stock_snapshot_health(),
         _cnyes_openapi_health(),
+        _finmind_health(),
         _telegram_schedule_health(),
     ]
     if check_shioaji:

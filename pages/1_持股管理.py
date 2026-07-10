@@ -1,4 +1,5 @@
 from datetime import date
+import subprocess
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -14,8 +15,17 @@ from modules.broker_account import (
     read_broker_positions_cache,
     sync_holdings_cache_from_broker,
 )
+from modules.alert_rules import (
+    RULE_KEY_MAP,
+    add_alert_rule,
+    build_alert_rule_summary,
+    delete_alert_rule,
+    read_alert_rules,
+    update_alert_rule_enabled,
+)
+from modules.alert_effectiveness import build_alert_effectiveness, read_alert_effectiveness, summarize_alert_effectiveness
 from modules.data_loader import fetch_stock_price
-from modules.decision_center import build_decision_center_summary, build_holding_action_rows, build_position_health_matrix
+from modules.decision_center import build_holding_action_rows, build_position_health_matrix
 from modules.portfolio_ledger import (
     append_trade,
     analyze_trade_quality,
@@ -25,12 +35,23 @@ from modules.portfolio_ledger import (
     sync_holdings_cache,
     update_trade,
 )
+from modules.portfolio_pnl import build_period_pnl_summary as build_portfolio_period_pnl_summary, build_portfolio_pnl_attribution, build_portfolio_pnl_trend_chart, read_portfolio_daily_pnl
 from modules.portfolio_risk import build_portfolio_risk_report
+from modules.report_image_settings import list_report_image_font_candidates, read_report_image_settings, save_report_image_settings
+from modules.schedule_center import build_schedule_center_rows, build_schedule_repair_plan, detect_schedule_overlaps, summarize_schedule_center
 from modules.stock_analyzer import analyze_single_stock, build_operation_suggestion
-from modules.stock_master import format_stock_option, lookup_stock, parse_stock_option, refresh_stock_master, search_stocks
+from modules.stock_master import format_stock_option, lookup_stock, parse_stock_option, refresh_stock_master, resolve_stock_name, search_stocks
 from modules.technical_indicators import add_technical_indicators
+from modules.today_task_settings import (
+    TODAY_TASK_SECTIONS,
+    available_today_task_presets,
+    read_today_task_settings,
+    save_today_task_settings,
+)
 from modules.trade_importer import import_trades_from_upload
 from modules.trade_performance import build_closed_trade_results, build_integrated_trade_diagnosis, build_trade_logic_cards, build_trade_period_stats, calculate_trade_win_rate, enrich_trade_cards
+from modules.trade_review import build_trade_review_summary
+from modules.telegram_bridge import read_telegram_push_daily_stats, read_telegram_push_log
 from modules.ui_components import (
     action_card,
     apply_theme,
@@ -309,10 +330,10 @@ def build_period_pnl_summary(
 
 
 def render_period_pnl_summary(trades_df: pd.DataFrame, holdings_df: pd.DataFrame) -> None:
-    section_header("4~6 月綜合損益", "已實現依賣出成交計算；未實現依目前剩餘持股市價估算。")
-    summary = build_period_pnl_summary(trades_df, holdings_df)
+    section_header("4 月起綜合損益", "已實現依賣出成交計算；未實現依目前剩餘持股市價估算，結束日使用最新可用日期。")
+    summary = build_portfolio_period_pnl_summary(trades_df, holdings_df)
     if summary.empty:
-        empty_state("目前沒有 2026-04 到 2026-06 的交易資料。")
+        empty_state("目前沒有 2026-04 起的交易資料。")
         return
     card_cols = st.columns(4)
     for index, row in enumerate(summary.to_dict("records")):
@@ -343,6 +364,48 @@ def render_period_pnl_summary(trades_df: pd.DataFrame, holdings_df: pd.DataFrame
         }
     )
     st.dataframe(display, width="stretch", hide_index=True)
+    trend_fig, trend_status = build_portfolio_pnl_trend_chart(read_portfolio_daily_pnl(limit=500))
+    st.markdown("**每日損益趨勢圖**")
+    if trend_fig is None:
+        empty_state(trend_status.get("message", "每日損益快取不足，盤後同步後會持續累積。"))
+    else:
+        st.plotly_chart(trend_fig, width="stretch", config={"displayModeBar": False, "responsive": True})
+        st.caption(f"{trend_status.get('message', '')} 最新日期：{trend_status.get('latest_date', '資料不足')}。")
+    attribution = build_portfolio_pnl_attribution(trades_df, holdings_df)
+    st.markdown("**損益歸因分析**")
+    if attribution.get("status") != "ok":
+        empty_state(attribution.get("message", "損益歸因資料不足。"))
+    else:
+        summary = attribution.get("summary", {})
+        attr_cols = st.columns(4)
+        with attr_cols[0]:
+            metric_card("總損益", fmt_number(summary.get("total_pnl"), 0), "已實現 + 未實現", tone_for_number(summary.get("total_pnl")))
+        with attr_cols[1]:
+            metric_card("已實現", fmt_number(summary.get("realized_pnl"), 0), "已賣出貢獻", tone_for_number(summary.get("realized_pnl")))
+        with attr_cols[2]:
+            metric_card("未實現", fmt_number(summary.get("unrealized_pnl"), 0), "目前持股貢獻", tone_for_number(summary.get("unrealized_pnl")))
+        with attr_cols[3]:
+            fee_tax = float(summary.get("fee_total", 0) or 0) + float(summary.get("tax_total", 0) or 0)
+            metric_card("費稅", fmt_number(fee_tax, 0), "手續費 + 交易稅", "tone-warn")
+        rows = attribution.get("rows")
+        if isinstance(rows, pd.DataFrame) and not rows.empty:
+            st.dataframe(
+                rows.rename(
+                    columns={
+                        "analysis_category": "類別",
+                        "category_group": "分類",
+                        "realized_pnl": "已實現",
+                        "unrealized_pnl": "未實現",
+                        "total_pnl": "總損益",
+                        "fee_total": "手續費",
+                        "tax_total": "交易稅",
+                        "trade_count": "交易筆數",
+                        "stock_count": "持股檔數",
+                    }
+                ),
+                width="stretch",
+                hide_index=True,
+            )
 
 
 def _render_monthly_capital_pnl_ratio(trades_df: pd.DataFrame) -> None:
@@ -734,6 +797,431 @@ def render_trade_maintenance(current_trades: pd.DataFrame) -> None:
                 else:
                     st.error(message)
 
+
+def render_alert_rule_center() -> None:
+    section_header("提醒規則中心", "設定價格、買進區、停損、成交量、資料過期與主題族群提醒；集中在持股管理，方便和風控一起看。")
+    rules = read_alert_rules()
+    summary = build_alert_rule_summary(rules)
+    metric_cols = st.columns(4)
+    with metric_cols[0]:
+        metric_card("規則總數", str(summary.get("total", 0)), "alert_rules.csv", "tone-accent")
+    with metric_cols[1]:
+        metric_card("啟用", str(summary.get("enabled", 0)), "會納入後續提醒檢查", "tone-accent")
+    with metric_cols[2]:
+        metric_card("停用", str(summary.get("disabled", 0)), "保留但不檢查", "tone-muted")
+    with metric_cols[3]:
+        metric_card("狀態", summary.get("status", "尚未設定"), "本機提醒規則", "tone-warn" if summary.get("enabled", 0) == 0 else "tone-accent")
+
+    with st.form("portfolio_add_alert_rule_form"):
+        cols = st.columns([1, 1, 1, 1])
+        with cols[0]:
+            stock_id = st.text_input("股票代號 / 主題", placeholder="例如 2330 或 THEME:記憶體", key="portfolio_alert_stock_id")
+        with cols[1]:
+            stock_name = st.text_input("股票名稱", value=resolve_stock_name(stock_id, "") if stock_id else "", key="portfolio_alert_stock_name")
+        with cols[2]:
+            rule_type = st.selectbox("提醒類型", list(RULE_KEY_MAP.keys()), key="portfolio_alert_rule_type")
+        with cols[3]:
+            target_value = st.text_input("門檻", placeholder="價格、量比、天數；主題提醒可留空", key="portfolio_alert_target")
+        note = st.text_input("備註", placeholder="例如 THEME:記憶體 可搭配 主題重大新聞 / 族群資金轉弱", key="portfolio_alert_note")
+        submitted = st.form_submit_button("新增提醒規則", type="primary")
+        if submitted:
+            ok, message = add_alert_rule(
+                {
+                    "stock_id": stock_id,
+                    "stock_name": stock_name or resolve_stock_name(stock_id, stock_id),
+                    "rule_type": rule_type,
+                    "target_value": target_value,
+                    "note": note,
+                }
+            )
+            (st.success if ok else st.warning)(message)
+            if ok:
+                st.rerun()
+
+    if rules.empty:
+        empty_state("尚未建立提醒規則。")
+    else:
+        display = rules.rename(
+            columns={
+                "enabled": "啟用",
+                "stock_id": "代號",
+                "stock_name": "名稱",
+                "rule_type": "類型",
+                "target_value": "門檻",
+                "note": "備註",
+                "updated_at": "更新時間",
+            }
+        )
+        st.dataframe(display[["啟用", "代號", "名稱", "類型", "門檻", "備註", "更新時間"]], width="stretch", hide_index=True)
+        options = [f"{row.rule_id}｜{row.stock_id} {row.stock_name}｜{row.rule_type} {row.target_value}" for row in rules.itertuples()]
+        selected = st.selectbox("選擇要管理的規則", options, key="portfolio_alert_manage_select")
+        selected_id = selected.split("｜", 1)[0] if selected else ""
+        manage_cols = st.columns(3)
+        with manage_cols[0]:
+            if st.button("啟用", width="stretch", key="portfolio_alert_enable"):
+                ok, message = update_alert_rule_enabled(selected_id, True)
+                (st.success if ok else st.warning)(message)
+                if ok:
+                    st.rerun()
+        with manage_cols[1]:
+            if st.button("停用", width="stretch", key="portfolio_alert_disable"):
+                ok, message = update_alert_rule_enabled(selected_id, False)
+                (st.success if ok else st.warning)(message)
+                if ok:
+                    st.rerun()
+        with manage_cols[2]:
+            if st.button("刪除", width="stretch", key="portfolio_alert_delete"):
+                ok, message = delete_alert_rule(selected_id)
+                (st.success if ok else st.warning)(message)
+                if ok:
+                    st.rerun()
+        if summary.get("by_type"):
+            st.caption("提醒類型分布")
+            st.dataframe(pd.DataFrame(summary["by_type"]), width="stretch", hide_index=True)
+
+
+def render_alert_effectiveness_center() -> None:
+    section_header("提醒成效檢討", "統計提醒觸發後 1 / 3 / 5 日股價反應；樣本不足時只作檢討參考。")
+    action_cols = st.columns([1, 2])
+    with action_cols[0]:
+        if st.button("重建提醒成效", key="alert_effectiveness_rebuild", width="stretch"):
+            detail, status = build_alert_effectiveness(write_cache=True)
+            (st.success if status.get("status") in {"ok", "partial"} else st.warning)(
+                f"提醒成效已重建：{status.get('status')}｜{status.get('evaluated_count', 0)}/{status.get('row_count', 0)}"
+            )
+    with action_cols[1]:
+        st.caption("主題提醒會標示需搭配族群回測；有股票代號的提醒才會計算個股 1 / 3 / 5 日反應。")
+
+    detail = read_alert_effectiveness()
+    if detail.empty:
+        detail, _ = build_alert_effectiveness(write_cache=False)
+    summary = summarize_alert_effectiveness(detail)
+    if summary.empty:
+        empty_state("目前沒有足夠提醒紀錄可檢討。")
+        return
+
+    evaluated_total = int(pd.to_numeric(summary.get("evaluated_count", pd.Series(dtype=float)), errors="coerce").fillna(0).sum())
+    event_total = int(pd.to_numeric(summary.get("event_count", pd.Series(dtype=float)), errors="coerce").fillna(0).sum())
+    best = summary.iloc[0].to_dict()
+    win_rate = pd.to_numeric(best.get("win_rate_3d_pct"), errors="coerce")
+    avg_3d = pd.to_numeric(best.get("avg_3d_pct"), errors="coerce")
+    metric_cols = st.columns(4)
+    with metric_cols[0]:
+        metric_card("提醒樣本", f"{evaluated_total}/{event_total}", "可評估 / 全部提醒", "tone-accent" if evaluated_total else "tone-warn")
+    with metric_cols[1]:
+        metric_card("主要類型", str(best.get("alert_type", "資料不足")), str(best.get("signal_quality", "資料不足")), "tone-accent")
+    with metric_cols[2]:
+        metric_card("3日命中率", "--" if pd.isna(win_rate) else f"{float(win_rate):.1f}%", "以提醒方向判斷", "tone-accent")
+    with metric_cols[3]:
+        metric_card("3日平均", "--" if pd.isna(avg_3d) else f"{float(avg_3d):+.2f}%", "觸發後股價反應", tone_for_number(avg_3d if not pd.isna(avg_3d) else 0))
+
+    display = summary.rename(
+        columns={
+            "alert_type": "提醒類型",
+            "event_count": "提醒數",
+            "evaluated_count": "可評估",
+            "avg_1d_pct": "1日平均%",
+            "avg_3d_pct": "3日平均%",
+            "avg_5d_pct": "5日平均%",
+            "win_rate_3d_pct": "3日命中率%",
+            "signal_quality": "訊號品質",
+        }
+    )
+    st.dataframe(display, width="stretch", hide_index=True)
+
+    preview_columns = [
+        "created_at",
+        "stock_id",
+        "stock_name",
+        "alert_type",
+        "return_1d_pct",
+        "return_3d_pct",
+        "return_5d_pct",
+        "result_3d",
+        "data_status",
+    ]
+    preview_columns = [column for column in preview_columns if column in detail.columns]
+    if preview_columns:
+        st.caption("最近提醒明細")
+        st.dataframe(detail[preview_columns].tail(30).sort_values("created_at", ascending=False), width="stretch", hide_index=True)
+
+
+def render_report_image_settings_center() -> None:
+    section_header("舊版筆記圖設定（已停用）", "盤前 / 盤後 Telegram 主流程已改回純文字；此區只保留未來手動預覽或重新啟用時使用。")
+    st.info("目前每日推播不再產生或傳送筆記圖，會直接送純文字分段報告。這裡的字體與版型設定不會影響今日推播。")
+    settings = read_report_image_settings()
+    font_rows = list_report_image_font_candidates(include_sources=True)
+    fonts = [row["name"] for row in font_rows]
+    user_font_count = sum(1 for row in font_rows if "AppData" in str(row.get("source_dir", "")))
+    system_font_count = sum(1 for row in font_rows if "Windows\\Fonts" in str(row.get("source_dir", "")) or "Windows/Fonts" in str(row.get("source_dir", "")))
+    preferred = ["kaiu.ttf", "LHANDW.TTF", "comic.ttf", "msjh.ttc", "mingliu.ttc", "NotoSansTC-VF.ttf"]
+    options = []
+    for item in [settings.get("font_name", "kaiu.ttf"), *preferred, *fonts[:80]]:
+        if item and item not in options:
+            options.append(item)
+
+    cols = st.columns(4)
+    with cols[0]:
+        metric_card("目前樣式", settings.get("style", "手帳版"), "圖片主題", "tone-accent")
+    with cols[1]:
+        metric_card("字體", settings.get("font_name", "kaiu.ttf"), "只存檔名，不存私人憑證", "tone-accent")
+    with cols[2]:
+        metric_card("重點色", settings.get("highlight_color", "#ffd2cc"), "critical 標記底色", "tone-accent")
+    with cols[3]:
+        metric_card("候選字體", str(len(fonts)), f"使用者 {user_font_count}｜系統 {system_font_count}", "tone-muted")
+
+    with st.form("report_image_settings_form"):
+        col_a, col_b, col_c = st.columns([1, 1, 1])
+        with col_a:
+            style = st.selectbox("圖片風格", ["手帳版", "簡潔版", "深色版"], index=["手帳版", "簡潔版", "深色版"].index(settings.get("style", "手帳版")), key="report_image_style")
+        with col_b:
+            font_name = st.selectbox("手寫 / 顯示字體", options, index=options.index(settings.get("font_name", "kaiu.ttf")) if settings.get("font_name", "kaiu.ttf") in options else 0, key="report_image_font_name")
+        with col_c:
+            highlight_color = st.color_picker("重點標記色", settings.get("highlight_color", "#ffd2cc"), key="report_image_highlight_color")
+        pre_order = st.text_area("盤前區塊排序", value="、".join(settings.get("pre_section_order", [])), help="用逗號、頓號或換行分隔；例如：風險、重大新聞、持股、市場、觀察、任務。")
+        after_order = st.text_area("盤後區塊排序", value="、".join(settings.get("after_section_order", [])), help="舊版圖片功能停用中；此設定不改原始文字報告。")
+        submitted = st.form_submit_button("儲存舊版筆記圖設定", type="primary")
+        if submitted:
+            ok, message = save_report_image_settings(
+                {
+                    "style": style,
+                    "font_name": font_name,
+                    "highlight_color": highlight_color,
+                    "pre_section_order": pre_order,
+                    "after_section_order": after_order,
+                }
+            )
+            (st.success if ok else st.warning)(message)
+            if ok:
+                st.rerun()
+
+
+def _run_powershell_script(script_path: str) -> tuple[bool, str]:
+    try:
+        completed = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except Exception as exc:
+        return False, f"排程註冊執行失敗：{type(exc).__name__}"
+    output = (completed.stdout or completed.stderr or "").strip()
+    safe_output = "\n".join(line for line in output.splitlines() if "api.telegram.org/bot" not in line and "TOKEN" not in line.upper())
+    return completed.returncode == 0, safe_output[-1200:] if safe_output else f"exit={completed.returncode}"
+
+
+def render_schedule_center() -> None:
+    section_header("提醒排程中心", "集中查看盤前、盤後、主題提醒、盤中監控、本機同步與公開快照部署排程。")
+    rows = build_schedule_center_rows()
+    summary = summarize_schedule_center(rows)
+    cols = st.columns(4)
+    with cols[0]:
+        metric_card("狀態", str(summary.get("status", "資料不足")), "Windows 工作排程", "tone-accent" if summary.get("status") == "全部已註冊" else "tone-warn")
+    with cols[1]:
+        metric_card("已註冊", f"{summary.get('registered', 0)}/{summary.get('total', 0)}", "Codex 指定任務", "tone-accent")
+    with cols[2]:
+        metric_card("未註冊", str(summary.get("missing", 0)), "可用下方按鈕註冊", "tone-warn" if summary.get("missing", 0) else "tone-muted")
+    with cols[3]:
+        metric_card("重疊風險", str(summary.get("overlap_count", 0)), f"高風險 {summary.get('high_risk_overlap_count', 0)}", "tone-warn" if summary.get("overlap_count", 0) else "tone-muted")
+
+    action_cols = st.columns(3)
+    with action_cols[0]:
+        if st.button("檢查排程狀態", key="schedule_center_refresh", width="stretch"):
+            st.rerun()
+    with action_cols[1]:
+        if st.button("註冊 / 更新本機資料排程", key="schedule_center_register_dashboard", width="stretch"):
+            ok, output = _run_powershell_script(r"D:\CODEX\tw_stock_ai_dashboard_local\scripts\register_dashboard_auto_refresh.ps1")
+            (st.success if ok else st.warning)(output)
+    with action_cols[2]:
+        if st.button("註冊 / 更新 Telegram 與主題提醒排程", key="schedule_center_register_telegram", width="stretch"):
+            ok, output = _run_powershell_script(r"D:\CODEX\scripts\register_telegram_tasks.ps1")
+            (st.success if ok else st.warning)(output)
+
+    display = pd.DataFrame(rows)
+    if display.empty:
+        empty_state("目前無法讀取排程狀態。")
+        return
+    st.dataframe(
+        display.rename(
+            columns={
+                "label": "項目",
+                "category": "類型",
+                "task_name": "工作名稱",
+                "status": "狀態",
+                "schedule": "預期時間",
+                "next_run_time": "下次執行",
+                "last_run_time": "上次執行",
+                "last_result": "上次結果",
+                "expected_command": "預期指令",
+                "task_to_run": "實際指令",
+            }
+        )[["項目", "類型", "工作名稱", "狀態", "預期時間", "下次執行", "上次執行", "上次結果", "預期指令", "實際指令"]],
+        width="stretch",
+        hide_index=True,
+    )
+
+    overlaps = detect_schedule_overlaps(rows)
+    st.markdown("**重複觸發偵測**")
+    if overlaps:
+        st.warning("偵測到可能互相重疊的 Windows 工作排程；系統只提示，不會自動修改排程。")
+        st.dataframe(
+            pd.DataFrame(overlaps).rename(
+                columns={
+                    "risk_level": "風險",
+                    "tasks": "涉及任務",
+                    "reason": "原因",
+                    "suggestion": "建議",
+                    "type": "類型",
+                    "command": "指令",
+                }
+            )[["風險", "涉及任務", "類型", "原因", "建議", "指令"]],
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        empty_state("目前沒有偵測到明顯重複觸發風險。")
+
+    repair_plan = build_schedule_repair_plan(rows)
+    with st.expander("排程衝突一鍵修復", expanded=bool(overlaps)):
+        st.caption(repair_plan.get("message", "排程修復方案資料不足。"))
+        actions = repair_plan.get("actions", [])
+        if actions:
+            st.dataframe(
+                pd.DataFrame(actions).rename(
+                    columns={
+                        "label": "項目",
+                        "task_name": "工作名稱",
+                        "current_schedule": "目前/預期時間",
+                        "recommended_time": "建議時間",
+                        "expected_command": "指令",
+                        "reason": "原因",
+                    }
+                )[["項目", "工作名稱", "目前/預期時間", "建議時間", "指令", "原因"]],
+                width="stretch",
+                hide_index=True,
+            )
+        st.warning("按下後會重建指定 Codex Windows 工作排程並套用建議時間；不會刪除其他非 Codex 排程。")
+        if st.button("套用安全錯開排程", key="schedule_center_repair_conflicts", width="stretch"):
+            ok, output = _run_powershell_script(str(repair_plan.get("script_path") or r"D:\CODEX\tw_stock_ai_dashboard_local\scripts\repair_codex_schedule_conflicts.ps1"))
+            (st.success if ok else st.warning)(output)
+            if ok:
+                st.rerun()
+
+    st.markdown("**推播歷史統計**")
+    stats = read_telegram_push_daily_stats(days=7)
+    if stats:
+        st.dataframe(
+            pd.DataFrame(stats).rename(
+                columns={
+                    "date": "日期",
+                    "sent": "已送出",
+                    "skipped_duplicate": "已跳過重複",
+                    "skipped_concurrent": "並行跳過",
+                    "failed": "失敗",
+                    "preview": "預覽",
+                    "no_event": "無事件",
+                    "sent_sections": "實際送出段落",
+                    "skipped_sections": "略過重複段落",
+                    "duplicate_groups": "重複群組",
+                }
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        empty_state("目前沒有可統計的 Telegram 推播歷史。")
+
+    recent = read_telegram_push_log()
+    if recent:
+        with st.expander("最近推播明細", expanded=False):
+            st.dataframe(pd.DataFrame(recent), width="stretch", hide_index=True)
+
+
+def render_today_task_settings_center() -> None:
+    section_header("今日任務排序設定", "調整首頁今日任務、/today 與每日助理摘要的區塊順序。")
+    settings = read_today_task_settings()
+    presets = available_today_task_presets()
+    current_order = [item for item in settings.get("custom_order", []) if item in TODAY_TASK_SECTIONS]
+    for item in TODAY_TASK_SECTIONS:
+        if item not in current_order:
+            current_order.append(item)
+
+    cols = st.columns(3)
+    with cols[0]:
+        metric_card("目前排序", settings.get("preset", "持股優先"), "影響首頁與 /today", "tone-accent")
+    with cols[1]:
+        metric_card("區塊數", str(len(current_order)), "可自訂順序", "tone-accent")
+    with cols[2]:
+        metric_card("空區塊", "顯示" if settings.get("show_empty_sections") else "隱藏", "資料不足時的顯示方式", "tone-muted")
+
+    with st.form("today_task_settings_form"):
+        preset = st.selectbox(
+            "排序預設",
+            presets,
+            index=presets.index(settings.get("preset", "持股優先")) if settings.get("preset", "持股優先") in presets else 0,
+            help="持股優先、新聞優先、資金輪動優先、觀察名單優先，或自訂。",
+            key="today_task_preset",
+        )
+        order_text = st.text_area(
+            "自訂區塊順序",
+            value="、".join(current_order),
+            help="用逗號、頓號或換行分隔。可用區塊：持股風控、重大新聞、市場背景、族群回測、觀察名單、資料健康、交易紀律、今日不要做。",
+            key="today_task_order_text",
+        )
+        show_empty = st.checkbox("資料不足時也顯示空區塊", value=bool(settings.get("show_empty_sections", False)), key="today_task_show_empty")
+        submitted = st.form_submit_button("儲存今日任務排序", type="primary")
+        if submitted:
+            ok, message = save_today_task_settings(
+                {
+                    "preset": preset,
+                    "custom_order": order_text,
+                    "show_empty_sections": show_empty,
+                }
+            )
+            (st.success if ok else st.warning)(message)
+            if ok:
+                st.rerun()
+
+    st.caption("目前順序：" + " → ".join(current_order))
+
+
+def render_trade_review_center(current_trades: pd.DataFrame) -> None:
+    section_header("交易檢討中心", "勝率、盈虧比、常見錯誤與下一步集中在持股管理，不再獨立分散。")
+    summary = build_trade_review_summary(current_trades)
+    metric_cols = st.columns(4)
+    with metric_cols[0]:
+        metric_card("交易筆數", str(summary.get("trade_count", 0)), "2026-04-01 起", "tone-accent")
+    with metric_cols[1]:
+        metric_card("勝率", summary.get("勝率", "資料不足"), f"有效交易 {summary.get('valid_count', 0)} 筆", "tone-accent" if summary.get("win_rate", 0) >= 55 else "tone-warn")
+    with metric_cols[2]:
+        metric_card("盈虧比", str(summary.get("profit_loss_ratio", 0)), "低於 1 需檢討停利停損", "tone-warn" if float(summary.get("profit_loss_ratio", 0) or 0) < 1 else "tone-accent")
+    with metric_cols[3]:
+        metric_card("狀態", summary.get("status", "資料不足"), "交易紀律摘要", "tone-warn" if summary.get("status") == "需檢討" else "tone-accent")
+
+    for index, action in enumerate(summary.get("next_actions", []), start=1):
+        rank_card(index, action, "待辦", "下次交易前先確認", "交易檢討", "tone-warn")
+
+    cards = summary.get("cards", [])
+    if not cards:
+        empty_state("目前沒有足夠交易紀錄可產生檢討卡片。")
+    else:
+        cols = st.columns(2)
+        for index, card in enumerate(cards[:8], start=1):
+            with cols[(index - 1) % 2]:
+                title = card.get("title") or card.get("name") or f"檢討 {index}"
+                status = card.get("status") or card.get("score") or card.get("result") or "觀察"
+                detail = card.get("detail") or card.get("summary") or card.get("reason") or ""
+                rank_card(index, title, status, detail, card.get("suggestion", ""), "tone-warn" if "需" in str(status) or "虧" in str(detail) else "tone-accent")
+
+    if current_trades.empty:
+        empty_state("尚無交易紀錄。")
+    else:
+        preview_columns = [column for column in ["date", "stock_id", "stock_name", "side", "shares", "price", "note"] if column in current_trades.columns]
+        st.dataframe(current_trades[preview_columns].tail(30).sort_values("date", ascending=False), width="stretch", hide_index=True)
+
 trades = read_trades()
 local_holdings = build_holdings_from_trades(trades)
 broker_positions_cache = read_broker_positions_cache()
@@ -743,6 +1231,24 @@ if holdings.empty:
 
 with st.expander("後台管理：帳務同步", expanded=False):
     render_broker_account_section(local_holdings)
+
+with st.expander("後台管理：舊版筆記圖設定（停用）", expanded=False):
+    render_report_image_settings_center()
+
+with st.expander("後台管理：提醒排程中心", expanded=False):
+    render_schedule_center()
+
+with st.expander("後台管理：今日任務排序", expanded=False):
+    render_today_task_settings_center()
+
+with st.expander("後台管理：提醒規則", expanded=False):
+    render_alert_rule_center()
+
+with st.expander("後台管理：提醒成效檢討", expanded=False):
+    render_alert_effectiveness_center()
+
+with st.expander("後台管理：交易檢討", expanded=False):
+    render_trade_review_center(trades)
 
 if trades.empty:
     section_header("交易紀錄", "目前還沒有交易資料。")
@@ -787,7 +1293,6 @@ for _, item in holdings.iterrows():
 
 valid_rows = [row for row in rows if "error" not in row]
 portfolio_risk = build_portfolio_risk_report(holdings)
-decision_center = build_decision_center_summary(portfolio_risk=portfolio_risk)
 portfolio_value = sum(float(row.get("close", 0) or 0) * float(row.get("shares", 0) or 0) for row in valid_rows)
 portfolio_pl = sum(float(row.get("profit_loss", 0) or 0) for row in valid_rows)
 risk_count = sum(1 for row in rows if "停損" in str(row.get("risk_notes", "")) or "跌破" in str(row.get("risk_notes", "")))
@@ -795,19 +1300,45 @@ win_rate_risk_count = sum(1 for row in valid_rows if any(word in str(row.get("wi
 trade_count = len(trades)
 sell_count = int((trades["side"].astype(str) == "賣出").sum()) if "side" in trades.columns else 0
 
-section_header("今日決策中心", "先看需要處理的持股，再看已快取的觀察名單；不在這裡自動重算觀察排行。")
-decision_summary = decision_center.get("summary", {})
+section_header("持股決策中心", "只看目前實際持股、部位集中度、停損距離與帳務同步狀態。")
+decision_summary = portfolio_risk.get("summary", {})
+source_meta = portfolio_risk.get("source", {}) or {}
 decision_cols = st.columns(4)
 with decision_cols[0]:
-    metric_card("決策狀態", decision_summary.get("status", "資料不足"), decision_summary.get("headline", ""), "tone-warn" if decision_summary.get("status") in {"風控優先", "需更新"} else "tone-accent")
+    metric_card("持股狀態", portfolio_risk.get("status", "資料不足"), "依目前實際持股風控摘要", "tone-warn" if portfolio_risk.get("status") in {"風控優先", "留意集中"} else "tone-accent")
 with decision_cols[1]:
     metric_card("風控持股", str(decision_summary.get("risk_count", 0)), "先處理持股風險", "tone-warn" if decision_summary.get("risk_count", 0) else "tone-accent")
 with decision_cols[2]:
-    metric_card("觀察排行", str(decision_summary.get("watch_count", 0)), "來自本機快取", "tone-accent" if decision_summary.get("watch_count", 0) else "tone-warn")
+    metric_card("最大單檔占比", f"{decision_summary.get('top_ratio', 0)}%", "超過 35% 留意集中", "tone-warn" if float(decision_summary.get("top_ratio", 0) or 0) >= 35 else "tone-accent")
 with decision_cols[3]:
-    metric_card("資料新鮮度", decision_summary.get("data_health", "資料不足"), str(decision_summary.get("generated_at", ""))[:16], "tone-accent" if decision_summary.get("data_health") == "正常" else "tone-warn")
+    metric_card("持股來源", source_meta.get("source", "資料不足"), str(source_meta.get("synced_at", "") or "時間不明")[:16], "tone-accent")
 
-priority_actions = decision_center.get("priority_actions", [])
+priority_actions = []
+for risk_row in portfolio_risk.get("rows", []):
+    if risk_row.get("risk_status") in {"風控優先", "減碼觀察"}:
+        priority_actions.append(
+            {
+                "stock_id": risk_row.get("stock_id", ""),
+                "stock_name": risk_row.get("stock_name", ""),
+                "status": risk_row.get("risk_status", "風控"),
+                "reason": f"占比 {risk_row.get('value_ratio', 0)}%，距停損 {fmt_number(risk_row.get('stop_gap_pct'), 2)}%。",
+                "next_step": risk_row.get("action", "先檢查停損與部位。"),
+                "priority": risk_row.get("max_loss_at_stop", risk_row.get("market_value", 0)),
+            }
+        )
+if not priority_actions:
+    priority_actions = [
+        {
+            "stock_id": row.get("stock_id", ""),
+            "stock_name": row.get("stock_name", ""),
+            "status": row.get("risk_status", "追蹤"),
+            "reason": f"占比 {row.get('value_ratio', 0)}%，未實現損益 {fmt_number(row.get('pnl'), 0)}。",
+            "next_step": row.get("action", "照既定停損與部位紀律追蹤。"),
+            "priority": row.get("market_value", 0),
+        }
+        for row in portfolio_risk.get("rows", [])[:4]
+    ]
+
 if priority_actions:
     priority_cols = st.columns(2)
     for index, item in enumerate(priority_actions, start=1):
@@ -815,8 +1346,8 @@ if priority_actions:
             bullet_card(
                 f"#{index} {item.get('stock_name')} {item.get('stock_id')}",
                 item.get("status", ""),
-                {"來源": item.get("source", ""), "原因": item.get("reason", ""), "下一步": item.get("next_step", "")},
-                badges=[item.get("source", ""), item.get("status", "")],
+                {"來源": "實際持股風控", "原因": item.get("reason", ""), "下一步": item.get("next_step", "")},
+                badges=["實際持股", item.get("status", "")],
                 score=fmt_number(item.get("priority"), 0),
                 tone="tone-warn" if item.get("status") in {"風控優先", "減碼觀察"} else "tone-accent",
             )

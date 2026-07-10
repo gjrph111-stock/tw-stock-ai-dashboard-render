@@ -15,3 +15,18 @@ services:
         value: "true"
       - key: DASHBOARD_ACCESS_PIN_HASH
         sync: false
+  - type: cron
+    name: tw-stock-public-refresh
+    runtime: python
+    schedule: '30 12 * * 1-5'
+    buildCommand: pip install -r requirements.txt
+    startCommand: python scripts/auto_refresh_pipeline.py --target render-public --backfill-limit 90
+    envVars:
+      - key: ENABLE_REAL_TRADING
+        value: "false"
+      - key: SJ_SIMULATION
+        value: "true"
+      - key: PRICE_DATA_SOURCE
+        value: "auto"
+      - key: CLOUD_MODE
+        value: "true"

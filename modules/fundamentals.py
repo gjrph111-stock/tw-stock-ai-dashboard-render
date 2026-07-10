@@ -104,6 +104,42 @@ def _normalize_revenue_rows(rows: list[dict[str, Any]], market: str, source: str
     return normalized
 
 
+def _normalize_finmind_revenue_rows(raw: pd.DataFrame, stock_name: str = "", market: str = "", status: str = "") -> list[dict[str, Any]]:
+    if raw is None or raw.empty:
+        return []
+    updated_at = now_text()
+    normalized: list[dict[str, Any]] = []
+    data = raw.copy().fillna("")
+    for _, row in data.iterrows():
+        stock_id = normalize_stock_id(row.get("stock_id", ""))
+        if not stock_id:
+            continue
+        year = pd.to_numeric(row.get("revenue_year"), errors="coerce")
+        month = pd.to_numeric(row.get("revenue_month"), errors="coerce")
+        if pd.notna(year) and pd.notna(month):
+            revenue_month = f"{int(year):04d}-{int(month):02d}"
+        else:
+            parsed = pd.to_datetime(row.get("date"), errors="coerce")
+            revenue_month = parsed.strftime("%Y-%m") if pd.notna(parsed) else ""
+        normalized.append(
+            {
+                "stock_id": stock_id,
+                "stock_name": str(stock_name or resolve_stock_name(stock_id, stock_id)).strip(),
+                "market": market,
+                "revenue_month": revenue_month,
+                "revenue": _num(row.get("revenue")),
+                "mom_pct": "",
+                "yoy_pct": "",
+                "cumulative_revenue": "",
+                "cumulative_yoy_pct": "",
+                "source": "FinMind TaiwanStockMonthRevenue",
+                "source_status": status,
+                "updated_at": updated_at,
+            }
+        )
+    return normalized
+
+
 def refresh_monthly_revenue() -> tuple[pd.DataFrame, dict[str, str]]:
     all_rows: list[dict[str, Any]] = []
     statuses: dict[str, str] = {}
@@ -122,6 +158,30 @@ def refresh_monthly_revenue() -> tuple[pd.DataFrame, dict[str, str]]:
     return data, statuses
 
 
+def refresh_monthly_revenue_for_stock(stock_id: str) -> tuple[pd.DataFrame, str]:
+    clean_id = normalize_stock_id(stock_id)
+    if not clean_id:
+        return read_monthly_revenue(auto_refresh=False), "股票代號空白"
+    try:
+        from modules.finmind_client import fetch_finmind_dataset
+    except Exception as exc:
+        return read_monthly_revenue(auto_refresh=False), f"FinMind 模組不可用：{type(exc).__name__}"
+    raw, status = fetch_finmind_dataset("TaiwanStockMonthRevenue", data_id=clean_id)
+    rows = _normalize_finmind_revenue_rows(
+        raw,
+        stock_name=resolve_stock_name(clean_id, clean_id),
+        market=str((lookup_stock(clean_id) or {}).get("market", "")),
+        status=status.get("message", status.get("status", "")),
+    )
+    if not rows:
+        return read_monthly_revenue(auto_refresh=False), status.get("message", "FinMind 月營收無資料")
+    existing = read_monthly_revenue(auto_refresh=False)
+    data = pd.concat([existing, pd.DataFrame(rows, columns=REVENUE_COLUMNS)], ignore_index=True)
+    data = data.sort_values(["stock_id", "revenue_month"]).drop_duplicates("stock_id", keep="last").reset_index(drop=True)
+    save_csv_safe(data[REVENUE_COLUMNS], revenue_cache_path())
+    return data[REVENUE_COLUMNS], status.get("message", "FinMind 月營收已更新")
+
+
 def read_monthly_revenue(auto_refresh: bool = True) -> pd.DataFrame:
     data = read_csv_safe(revenue_cache_path())
     for column in REVENUE_COLUMNS:
@@ -133,7 +193,7 @@ def read_monthly_revenue(auto_refresh: bool = True) -> pd.DataFrame:
     return data
 
 
-def revenue_status_for_stock(stock_id: str) -> dict[str, Any]:
+def revenue_status_for_stock(stock_id: str, allow_finmind: bool = True) -> dict[str, Any]:
     clean_id = normalize_stock_id(stock_id)
     stock = lookup_stock(clean_id)
     if stock and str(stock.get("industry", "")).upper() == "ETF":
@@ -144,7 +204,12 @@ def revenue_status_for_stock(stock_id: str) -> dict[str, Any]:
         return {"status": "資料不足", "tone": "tone-warn", "message": "尚無月營收快取", "yoy_pct": "", "mom_pct": "", "revenue_month": ""}
     matched = data[data["stock_id"].astype(str) == clean_id]
     if matched.empty:
-        return {"status": "資料不足", "tone": "tone-warn", "message": "月營收未涵蓋此股票", "yoy_pct": "", "mom_pct": "", "revenue_month": ""}
+        if not allow_finmind:
+            return {"status": "資料不足", "tone": "tone-warn", "message": "月營收未涵蓋此股票", "yoy_pct": "", "mom_pct": "", "revenue_month": ""}
+        data, fallback_status = refresh_monthly_revenue_for_stock(clean_id)
+        matched = data[data["stock_id"].astype(str) == clean_id] if not data.empty else pd.DataFrame()
+        if matched.empty:
+            return {"status": "資料不足", "tone": "tone-warn", "message": f"月營收未涵蓋此股票；{fallback_status}", "yoy_pct": "", "mom_pct": "", "revenue_month": ""}
 
     row = matched.iloc[-1]
     yoy = _num(row.get("yoy_pct"))

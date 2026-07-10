@@ -42,6 +42,22 @@ NEWS_ITEM_COLUMNS = [
 
 DEFAULT_NEWS_SOURCES: list[dict[str, str]] = [
     {
+        "source_name": "上海證交所 603986 公告",
+        "source_type": "official_announcement",
+        "source_url": "https://www.sse.com.cn/assortment/stock/list/info/company/index.shtml?COMPANY_CODE=603986",
+        "enabled": "TRUE",
+        "category": "官方公告",
+        "note": "兆易創新官方公告頁，用於記憶體與陸股半導體重大事件漏抓回補；只讀公開 metadata。",
+    },
+    {
+        "source_name": "證券時報 半導體快訊",
+        "source_type": "html_list",
+        "source_url": "https://www.stcn.com/stock/",
+        "enabled": "TRUE",
+        "category": "陸股半導體",
+        "note": "公開新聞列表，補強 A 股半導體、記憶體與公告風險事件。",
+    },
+    {
         "source_name": "Yahoo 股市 RSS",
         "source_type": "html_list",
         "source_url": "https://tw.stock.yahoo.com/rss-index",
@@ -207,7 +223,7 @@ def fetch_news_from_sources(sources: pd.DataFrame | None = None, limit_per_sourc
         source_type = str(source.get("source_type", "")).strip().lower()
         if source_type == "rss":
             rows.extend(fetch_rss_source(source, limit_per_source))
-        elif source_type == "html_list":
+        elif source_type in {"html_list", "official_announcement"}:
             rows.extend(fetch_html_list_source(source, limit_per_source))
         elif source_type == "cnyes_openapi":
             rows.extend(fetch_cnyes_openapi_source(source, limit_per_source))

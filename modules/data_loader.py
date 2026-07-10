@@ -90,7 +90,10 @@ def _apply_ohlc_quality_checks(data: pd.DataFrame) -> pd.DataFrame:
     for col in ["open", "high", "low", "close"]:
         valid = valid & checked[col].notna() & (checked[col] > 0)
     valid = valid & (checked["high"] >= checked["low"])
-    valid = valid & checked["open"].between(checked["low"], checked["high"], inclusive="both")
+    open_in_range = checked["open"].between(checked["low"], checked["high"], inclusive="both")
+    allow_open_outside_range = bool(data.attrs.get("allow_open_outside_range"))
+    if not allow_open_outside_range:
+        valid = valid & open_in_range
     valid = valid & checked["close"].between(checked["low"], checked["high"], inclusive="both")
     if "volume" in checked.columns:
         valid = valid & (checked["volume"].fillna(0) >= 0)
@@ -98,8 +101,13 @@ def _apply_ohlc_quality_checks(data: pd.DataFrame) -> pd.DataFrame:
     invalid_count = int((~valid).sum())
     checked = checked[valid].sort_values("date").reset_index(drop=True)
     checked.attrs.update(data.attrs)
+    warnings: list[str] = []
     if invalid_count:
-        checked.attrs["quality_warning"] = f"已排除 {invalid_count} 筆 OHLC 異常資料，原始 {original_count} 筆。"
+        warnings.append(f"已排除 {invalid_count} 筆 OHLC 異常資料，原始 {original_count} 筆。")
+    if allow_open_outside_range and int((~open_in_range & valid).sum()):
+        warnings.append("部分開盤價不在 high-low 區間，已保留並標記為資料品質提醒。")
+    if warnings:
+        checked.attrs["quality_warning"] = "；".join(warnings)
     else:
         checked.attrs.setdefault("quality_warning", "")
     checked.attrs["quality_checked"] = "OHLC 已檢查"
@@ -108,7 +116,7 @@ def _apply_ohlc_quality_checks(data: pd.DataFrame) -> pd.DataFrame:
 
 def normalize_data_source(source: str | None = None) -> str:
     clean = str(source or os.getenv("PRICE_DATA_SOURCE", "auto")).strip().lower()
-    return clean if clean in {"auto", "shioaji", "yfinance"} else "auto"
+    return clean if clean in {"auto", "shioaji", "finmind", "yfinance"} else "auto"
 
 
 def _period_start(period: str) -> date:
@@ -244,6 +252,18 @@ def fetch_stock_price_yfinance(stock_id, period: str = "6mo") -> pd.DataFrame:
     return _attach_source(pd.DataFrame(), "yfinance", "yfinance 無資料")
 
 
+def fetch_stock_price_finmind(stock_id, period: str = "6mo") -> pd.DataFrame:
+    try:
+        from modules.finmind_client import fetch_finmind_price
+
+        data = fetch_finmind_price(str(stock_id).strip(), period=period)
+        if not data.empty:
+            return _attach_source(data, "finmind", data.attrs.get("source_status", "FinMind TaiwanStockPrice"))
+        return _attach_source(data, "finmind", data.attrs.get("source_status", "FinMind 無資料"))
+    except Exception as exc:
+        return _attach_source(pd.DataFrame(), "finmind", f"FinMind 價格備援失敗：{type(exc).__name__}")
+
+
 def fetch_stock_price_shioaji(stock_id, period: str = "6mo") -> pd.DataFrame:
     try:
         from modules.shioaji_client import get_kbars
@@ -274,6 +294,19 @@ def fetch_stock_price(stock_id, period: str = "6mo", source: str | None = None) 
             cache_data = _read_price_cache(clean_id, period, shioaji_data.attrs.get("source_status", "Shioaji 無資料"))
             return cache_data if not cache_data.empty else shioaji_data
 
+    if selected in {"auto", "finmind"}:
+        finmind_data = fetch_stock_price_finmind(clean_id, period=period)
+        if not finmind_data.empty:
+            if selected == "auto":
+                finmind_data.attrs["source_status"] = f"FinMind fallback；{shioaji_data.attrs.get('source_status', 'Shioaji 無資料') if 'shioaji_data' in locals() else ''}".strip("；")
+            finmind_data = _merge_snapshot_quote(finmind_data, clean_id)
+            finmind_data = _apply_ohlc_quality_checks(finmind_data)
+            _write_price_cache(clean_id, period, finmind_data)
+            return finmind_data
+        if selected == "finmind":
+            cache_data = _read_price_cache(clean_id, period, finmind_data.attrs.get("source_status", "FinMind 無資料"))
+            return cache_data if not cache_data.empty else finmind_data
+
     yfinance_data = fetch_stock_price_yfinance(clean_id, period=period)
     if not yfinance_data.empty:
         if selected == "auto":
@@ -284,6 +317,8 @@ def fetch_stock_price(stock_id, period: str = "6mo", source: str | None = None) 
         return yfinance_data
     if selected == "auto":
         cache_reason = yfinance_data.attrs.get("source_status", "yfinance 無資料")
+        if "finmind_data" in locals():
+            cache_reason = f"{finmind_data.attrs.get('source_status', 'FinMind 無資料')}；{cache_reason}"
         if "shioaji_data" in locals():
             cache_reason = f"{shioaji_data.attrs.get('source_status', 'Shioaji 無資料')}；{cache_reason}"
         cache_data = _read_price_cache(clean_id, period, cache_reason)

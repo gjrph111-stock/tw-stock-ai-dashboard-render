@@ -627,6 +627,7 @@ def tone_for_number(value) -> str:
 def href_for_page(label: str) -> str:
     page_map = {
         "首頁": "/",
+        "市場雷達": f"/{quote('市場雷達')}",
         "持股管理": f"/{quote('持股管理')}",
         "觀察名單": f"/{quote('觀察名單')}",
         "分析師共振": f"/{quote('分析師共振')}",
@@ -637,6 +638,9 @@ def href_for_page(label: str) -> str:
         "個股分析": f"/{quote('個股分析')}",
         "分析師資源管理": f"/{quote('分析師資源管理')}",
         "新聞事件中心": f"/{quote('分析師資源管理')}",
+        "資料來源": f"/{quote('市場雷達')}",
+        "提醒規則": f"/{quote('持股管理')}",
+        "交易檢討": f"/{quote('持股管理')}",
     }
     return page_map.get(label, "/")
 
@@ -652,14 +656,19 @@ def badge_class(text: str) -> str:
     return ""
 
 
-def render_top_nav(active: str = "首頁") -> None:
-    items = [
+def top_nav_items() -> list[tuple[str, str]]:
+    return [
         ("首頁", "app.py"),
         ("持股管理", "pages/1_持股管理.py"),
         ("觀察名單", "pages/2_觀察名單.py"),
         ("個股分析", "pages/4_個股分析.py"),
+        ("市場雷達", "pages/6_市場雷達.py"),
         ("操盤雷達", "pages/3_分析師共振.py"),
     ]
+
+
+def render_top_nav(active: str = "首頁") -> None:
+    items = top_nav_items()
     st.markdown(
         """
 <div class="si-topnav">

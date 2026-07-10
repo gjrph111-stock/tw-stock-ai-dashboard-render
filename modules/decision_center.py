@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 
 from modules.asset_classifier import filter_active_rows, is_savings_asset
-from modules.chip_data import build_capital_rotation_rows, read_chip_cache
+from modules.chip_data import build_capital_rotation_rows, classify_capital_rotation_theme, read_chip_cache
 from modules.csv_manager import normalize_stock_id
 from modules.data_loader import get_data_path, read_csv_safe, save_csv_safe
 from modules.portfolio_risk import build_portfolio_risk_report
@@ -252,7 +252,8 @@ def refresh_watchlist_rank_cache(watchlist: pd.DataFrame | None = None, limit: i
     candidate_expires_at = (datetime.now().astimezone() + timedelta(days=14)).isoformat(timespec="seconds")
     stock_master = read_stock_master(auto_refresh=False)
     rotation_rows = build_capital_rotation_rows(read_chip_cache(), stock_master, watchlist=source)
-    rotation_lookup = {str(row.get("industry", "")): row for row in rotation_rows.fillna("").to_dict("records")}
+    rotation_records = rotation_rows.fillna("").to_dict("records")
+    rotation_lookup = {str(row.get("industry", "")): row for row in rotation_records}
     for _, item in data.fillna("").iterrows():
         stock_id = normalize_stock_id(item.get("stock_id", ""))
         stock_name = str(item.get("stock_name", stock_id)).strip() or stock_id
@@ -260,6 +261,8 @@ def refresh_watchlist_rank_cache(watchlist: pd.DataFrame | None = None, limit: i
         note = str(item.get("note", "")).strip()
         stock_info = lookup_stock(stock_id) or {}
         industry = str(stock_info.get("industry", "") or stock_info.get("market", "") or "未分類")
+        theme_info = classify_capital_rotation_theme(stock_id, stock_name, industry)
+        theme_rotation = next((row for row in rotation_records if str(row.get("sub_industry", "")) == theme_info.get("sub_industry")), None)
         if not stock_id or is_savings_asset(stock_id, stock_name):
             continue
         base = {
@@ -284,7 +287,7 @@ def refresh_watchlist_rank_cache(watchlist: pd.DataFrame | None = None, limit: i
             **result,
             **rank_info,
             "industry": industry,
-            "rotation_status": (rotation_lookup.get(industry) or {}).get("rotation_status", "資料不足"),
+            "rotation_status": (theme_rotation or rotation_lookup.get(industry) or {}).get("rotation_status", "資料不足"),
         }
         readiness = build_buy_readiness(readiness_row, rotation_lookup=rotation_lookup)
         rows.append(

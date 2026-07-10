@@ -28,7 +28,9 @@ MARKET_SYMBOLS = [
     MarketSymbol("櫃買指數", "^TWOII", "Yahoo 即時", "Indexs", "OTC", "101"),
     MarketSymbol("台指期貨（日盤）", "IX0126.TW", "Yahoo 日盤", "Futures", "TXF", "TXFR1"),
     MarketSymbol("台指電子盤（夜盤）", "IX0126.TW", "Shioaji 期貨", "Futures", "TXF", "TXFR1"),
+    MarketSymbol("費城半導體", "^SOX", "Yahoo 即時"),
     MarketSymbol("那斯達克", "^IXIC", "Yahoo 即時"),
+    MarketSymbol("標普500", "^GSPC", "Yahoo 即時"),
     MarketSymbol("道瓊", "^DJI", "Yahoo 即時"),
 ]
 
@@ -340,7 +342,7 @@ def get_market_snapshot(prefer_cache: bool = False, max_cache_age_seconds: int =
 
 def get_market_trend_items(force_refresh: bool = False) -> list[dict]:
     snapshot = get_market_snapshot(prefer_cache=not force_refresh, max_cache_age_seconds=300, include_history=True)
-    return snapshot.get("items", [])[:2]
+    return snapshot.get("items", [])
 
 
 def _write_market_cache(snapshot: dict) -> None:

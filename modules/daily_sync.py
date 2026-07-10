@@ -16,7 +16,9 @@ from modules.financial_metrics import refresh_financial_metrics_for_stocks
 from modules.fundamentals import refresh_monthly_revenue
 from modules.news_analyzer import refresh_news_event_pipeline
 from modules.portfolio_ledger import build_holdings_from_trades, read_trades
+from modules.portfolio_pnl import refresh_portfolio_daily_pnl
 from modules.stock_master import refresh_stock_master
+from modules.major_holder_data import refresh_major_holder_cache_for_stocks
 
 
 SYNC_COLUMNS = ["created_at", "mode", "status", "step", "message"]
@@ -130,8 +132,20 @@ def run_daily_sync(mode: str = "manual") -> dict[str, Any]:
         status, message = _run_refresh_command()
         step = "盤後市場資料" if clean_mode == "after_close" else "市場資料"
         rows.append(_row(clean_mode, status, step, message))
+        try:
+            pnl_status = refresh_portfolio_daily_pnl()
+            rows.append(_row(clean_mode, pnl_status.get("status", "ok"), "綜合損益", pnl_status.get("message", "4 月起綜合損益已更新。")))
+        except Exception as exc:
+            rows.append(_row(clean_mode, "warning", "綜合損益", f"{type(exc).__name__}: 綜合損益更新失敗，保留舊快取。"))
 
     if clean_mode in {"after_close", "manual"}:
+        try:
+            from modules.finmind_client import finmind_status
+
+            finmind = finmind_status(check_usage=False)
+            rows.append(_row(clean_mode, "ok", "FinMind 備援", finmind.get("message", "FinMind 狀態不明")))
+        except Exception as exc:
+            rows.append(_row(clean_mode, "warning", "FinMind 備援", f"{type(exc).__name__}: FinMind 狀態檢查失敗"))
         try:
             _, stock_status = refresh_stock_master()
             rows.append(_row(clean_mode, "ok", "股票主檔", "；".join(f"{k}={v}" for k, v in stock_status.items())))
@@ -154,8 +168,25 @@ def run_daily_sync(mode: str = "manual") -> dict[str, Any]:
         except Exception as exc:
             rows.append(_row(clean_mode, "warning", "籌碼", f"{type(exc).__name__}: {exc}"))
         try:
+            stock_ids = _collect_sync_stock_ids(local_holdings, broker_positions)
+            stock_names = {}
+            for source in [local_holdings, read_csv_safe(get_data_path("watchlist.csv"))]:
+                if source is not None and not source.empty:
+                    for item in source.fillna("").to_dict("records"):
+                        sid = str(item.get("stock_id", "") or "").strip()
+                        name = str(item.get("stock_name", "") or "").strip()
+                        if sid and name:
+                            stock_names[sid] = name
+            _, holder_status = refresh_major_holder_cache_for_stocks(stock_ids, stock_names=stock_names, write_cache=True, max_stocks=80)
+            rows.append(_row(clean_mode, "ok" if holder_status.get("updated_count", 0) else "warning", "400張大戶", holder_status.get("message", "")))
+        except Exception as exc:
+            rows.append(_row(clean_mode, "warning", "400張大戶", f"{type(exc).__name__}: {exc}"))
+        try:
             news_items, news_analysis, news_radar = refresh_news_event_pipeline(limit_per_source=8)
-            rows.append(_row(clean_mode, "ok", "新聞事件", f"已更新新聞 {len(news_items)} 筆、分析 {len(news_analysis)} 筆、雷達 {len(news_radar)} 筆。"))
+            from modules.news_analyzer import read_news_impact_events
+
+            impacts = read_news_impact_events()
+            rows.append(_row(clean_mode, "ok", "新聞事件", f"已更新新聞 {len(news_items)} 筆、分析 {len(news_analysis)} 筆、雷達 {len(news_radar)} 筆、重大事件 {len(impacts)} 筆。"))
         except Exception as exc:
             rows.append(_row(clean_mode, "warning", "新聞事件", f"{type(exc).__name__}: {exc}"))
         try:

@@ -47,7 +47,8 @@ def _recent_duplicate(history: pd.DataFrame, stock_id: str, alert_type: str, coo
 
 
 def log_alert(stock_id: str, stock_name: str, alert_type: str, status: str, message: str, source: str = "alert_history", cooldown_minutes: int = 45) -> dict[str, Any]:
-    clean_id = normalize_stock_id(stock_id)
+    raw_id = str(stock_id or "").strip()
+    clean_id = raw_id if raw_id.upper().startswith("THEME:") else normalize_stock_id(raw_id)
     if not clean_id or not alert_type:
         return {"ok": False, "message": "缺少股票代號或提醒類型。"}
     history = read_alert_history()

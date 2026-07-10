@@ -251,6 +251,47 @@ def read_market_snapshot_fast() -> dict[str, Any]:
     }
 
 
+def read_finmind_status_fast() -> dict[str, Any]:
+    try:
+        from modules.finmind_client import finmind_status
+
+        return finmind_status(check_usage=False)
+    except Exception as exc:
+        return {
+            "enabled": False,
+            "token_configured": False,
+            "status": "不可用",
+            "message": f"FinMind 模組讀取失敗：{type(exc).__name__}",
+            "source": "FINMIND_API_TOKEN",
+        }
+
+
+def read_market_radar_summary_fast() -> dict[str, Any]:
+    try:
+        from modules.market_radar import market_radar_snapshot_path, read_market_radar_snapshot, summarize_market_radar
+
+        data = read_market_radar_snapshot()
+        path = market_radar_snapshot_path()
+        summary = summarize_market_radar(data)
+        return {
+            "status": "已建立" if not data.empty else "缺資料",
+            "row_count": int(len(data)),
+            "last_updated": _mtime_text(path),
+            "top_industry": summary.get("top_industry", "資料不足"),
+            "weak_industry": summary.get("weak_industry", "資料不足"),
+            "detail": f"最強 {summary.get('top_industry', '資料不足')}｜最弱 {summary.get('weak_industry', '資料不足')}｜{len(data)} 檔",
+        }
+    except Exception as exc:
+        return {
+            "status": "讀取失敗",
+            "row_count": 0,
+            "last_updated": "",
+            "top_industry": "資料不足",
+            "weak_industry": "資料不足",
+            "detail": f"市場雷達摘要讀取失敗：{type(exc).__name__}",
+        }
+
+
 def read_watchlist_focus_fast(limit: int = 5) -> list[dict[str, Any]]:
     cache = read_watchlist_rank_cache()
     if cache.empty:
@@ -284,6 +325,22 @@ def read_watchlist_focus_fast(limit: int = 5) -> list[dict[str, Any]]:
     return rows
 
 
+def read_news_impact_summary_fast(limit: int = 3) -> dict[str, Any]:
+    data = read_csv_safe(get_data_path("news_impact_events.csv"))
+    if data.empty:
+        return {"status": "資料不足", "count": 0, "latest": "", "top_title": "尚無重大新聞", "rows": []}
+    work = data.copy().fillna("")
+    work["impact_score"] = pd.to_numeric(work.get("impact_score", 0), errors="coerce").fillna(0)
+    work = work.sort_values(["impact_score", "published"], ascending=[False, False])
+    return {
+        "status": "ok",
+        "count": int(len(work)),
+        "latest": str(work.iloc[0].get("published", "") or ""),
+        "top_title": str(work.iloc[0].get("title", "") or "重大新聞"),
+        "rows": work.head(limit).to_dict("records"),
+    }
+
+
 def _build_priority_actions_fast(
     portfolio_risk: dict[str, Any],
     data_health_summary: dict[str, Any],
@@ -313,6 +370,20 @@ def _build_priority_actions_fast(
                 "source": "同步摘要",
                 "reason": str(data_health_summary.get("detail", "")),
                 "next_step": "需要時按後台「重新檢查完整資料健康」。",
+            }
+        )
+    news_summary = read_news_impact_summary_fast(limit=1)
+    if int(news_summary.get("count", 0) or 0) > 0:
+        top = (news_summary.get("rows") or [{}])[0]
+        actions.append(
+            {
+                "title": "重大新聞待確認",
+                "stock_id": "",
+                "stock_name": "重大新聞",
+                "status": str(top.get("impact_level", "需確認")),
+                "source": "news_impact_events.csv",
+                "reason": str(top.get("title", news_summary.get("top_title", "重大新聞"))),
+                "next_step": str(top.get("next_check", "到操盤雷達查看來源與受影響股票。")),
             }
         )
     for item in watch_focus[:2]:
@@ -410,6 +481,9 @@ def load_home_summary_fast() -> dict[str, Any]:
     data_health_summary = read_latest_data_health_summary()
     price_cache = read_price_cache_summary()
     market_snapshot = read_market_snapshot_fast()
+    finmind_status = read_finmind_status_fast()
+    market_radar = read_market_radar_summary_fast()
+    news_impact = read_news_impact_summary_fast()
     market_coverage = coverage_summary()
     watch_focus = read_watchlist_focus_fast(limit=5)
     priority_actions = _build_priority_actions_fast(portfolio_risk, data_health_summary, watch_focus)
@@ -472,21 +546,45 @@ def load_home_summary_fast() -> dict[str, Any]:
                 "source": "full_market_coverage.csv",
             },
             {
+                "name": "重大新聞雷達",
+                "status": news_impact.get("status", "資料不足"),
+                "freshness": news_impact.get("latest", ""),
+                "detail": f"命中 {news_impact.get('count', 0)} 筆；最高優先：{news_impact.get('top_title', '尚無重大新聞')}",
+                "source": "news_impact_events.csv",
+            },
+            {
                 "name": "市場即時快照",
                 "status": market_snapshot.get("status", "資料不足"),
                 "freshness": market_snapshot.get("last_modified", ""),
                 "detail": market_snapshot.get("detail", ""),
                 "source": "realtime_market_snapshot.json",
             },
+            {
+                "name": "FinMind 備援",
+                "status": finmind_status.get("status", "未設定"),
+                "freshness": "環境變數",
+                "detail": finmind_status.get("message", ""),
+                "source": "FINMIND_API_TOKEN",
+            },
+            {
+                "name": "市場雷達",
+                "status": market_radar.get("status", "資料不足"),
+                "freshness": market_radar.get("last_updated", ""),
+                "detail": market_radar.get("detail", ""),
+                "source": "market_radar_snapshot.csv",
+            },
         ],
         "freshness_rows": [
             {"name": "券商庫存", "status": "快取", "filename": "broker_positions_cache.csv", "last_updated": _safe_csv_mtime("broker_positions_cache.csv"), "next_step": "必要時到持股管理同步券商帳務。"},
             {"name": "觀察排行", "status": "快取", "filename": "watchlist_rank_cache.csv", "last_updated": _safe_csv_mtime("watchlist_rank_cache.csv"), "next_step": "必要時到觀察名單重建排行。"},
             {"name": "全市場覆蓋", "status": market_coverage.get("status", "資料不足"), "filename": "full_market_coverage.csv", "last_updated": _safe_csv_mtime("full_market_coverage.csv"), "next_step": "用 full_market_backfill.py 補齊。"},
+            {"name": "市場雷達", "status": market_radar.get("status", "資料不足"), "filename": "market_radar_snapshot.csv", "last_updated": _safe_csv_mtime("market_radar_snapshot.csv"), "next_step": "到市場雷達頁更新。"},
             {"name": "每日同步紀錄", "status": data_health_summary.get("status", "資料不足"), "filename": "daily_sync_log.csv", "last_updated": _safe_csv_mtime("daily_sync_log.csv"), "next_step": "必要時按完整手動同步。"},
         ],
         "market_coverage": market_coverage,
         "market_snapshot": market_snapshot,
+        "market_radar": market_radar,
+        "finmind_status": finmind_status,
         "shioaji_status": get_shioaji_status(check_login=False),
         "intraday_status": read_intraday_monitor_status(),
     }

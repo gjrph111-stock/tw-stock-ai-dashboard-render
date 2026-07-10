@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101827" />
+    <title>台股選股英雄</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <header class="site-shell">
+      <nav class="top-nav" aria-label="功能選單">
+        <a class="brand" href="#overview" data-route="overview">
+          <span class="brand-mark">TW</span>
+          <span>
+            <strong>台股選股英雄</strong>
+            <small>公開資料 + 本機自選</small>
+          </span>
+        </a>
+        <div class="nav-links">
+          <a href="#overview" data-route="overview">總覽</a>
+          <a href="#analysis" data-route="analysis">個股分析</a>
+          <a href="#watchlist" data-route="watchlist">自選清單</a>
+          <a href="#recommendations" data-route="recommendations">每日推薦</a>
+          <a href="#aiwatch" data-route="aiwatch">AI 盯盤</a>
+          <a href="#telegram" data-route="telegram">Telegram</a>
+          <a href="#help" data-route="help">使用說明</a>
+        </div>
+        <span class="live-pill" id="dataStatus">讀取中</span>
+      </nav>
+    </header>
+
+    <main>
+      <section class="page hero-page" data-page="overview">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">Live Workflow</p>
+            <h1>把個股分析、自選盯盤與每日候選整合成一個手機介面。</h1>
+            <p>
+              這個版本只放公開資料快照。你的自選理由、買進區、停損與筆記只存在自己的瀏覽器，不會上傳到公開網站。
+            </p>
+            <div class="hero-actions">
+              <a class="primary-button" href="#analysis" data-route="analysis">開始個股分析</a>
+              <a class="secondary-button" href="#watchlist" data-route="watchlist">打開自選清單</a>
+            </div>
+            <div class="tag-row">
+              <span>即時感介面</span>
+              <span>K 線摘要</span>
+              <span>籌碼狀態</span>
+              <span>本機自選</span>
+            </div>
+          </div>
+          <aside class="market-board">
+            <p class="eyebrow">市場總攬</p>
+            <h2>盤中資訊整合面板</h2>
+            <div class="market-tile">
+              <span>股票快照</span>
+              <strong id="stockCount">—</strong>
+              <small>公開資料檔</small>
+            </div>
+            <div class="market-tile">
+              <span>推薦候選</span>
+              <strong id="recommendationCount">—</strong>
+              <small>排行快取摘要</small>
+            </div>
+            <div class="market-tile">
+              <span>價格日期</span>
+              <strong id="latestPriceDate">—</strong>
+              <small>最新可用交易日</small>
+            </div>
+            <div class="market-tile">
+              <span>本機自選</span>
+              <strong id="localWatchCount">0</strong>
+              <small>只存在此裝置</small>
+            </div>
+          </aside>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <p class="eyebrow">核心功能</p>
+            <h3>個股分析</h3>
+            <p>把價格、技術分、財務、籌碼與估值狀態放在同一張卡，快速判斷能不能追。</p>
+          </article>
+          <article class="feature-card">
+            <p class="eyebrow">盯盤中心</p>
+            <h3>自選清單</h3>
+            <p>自己填買進區、停損、目標與筆記，資料保存在瀏覽器，換裝置可用 JSON 匯出匯入。</p>
+          </article>
+          <article class="feature-card">
+            <p class="eyebrow">候選名單</p>
+            <h3>每日推薦</h3>
+            <p>整理本機排行快取中的候選股，直接看買進區、風險提示與下一步。</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="page" data-page="analysis">
+        <div class="page-heading">
+          <p class="eyebrow">Stock Analysis</p>
+          <h2>個股分析</h2>
+          <p>輸入股票代號或名稱，查看公開快取中的研究摘要。</p>
+        </div>
+        <div class="search-panel">
+          <input id="stockSearch" inputmode="numeric" placeholder="輸入股票代號或名稱，例如 2330" />
+          <button id="searchButton">解盤</button>
+        </div>
+        <div id="stockResult" class="result-panel empty-state">請輸入股票代號或名稱。</div>
+      </section>
+
+      <section class="page" data-page="watchlist">
+        <div class="page-heading">
+          <p class="eyebrow">Watchlist</p>
+          <h2>自選清單</h2>
+          <p>這裡的內容只保存在你的瀏覽器，不會寫入雲端資料庫。</p>
+        </div>
+        <form id="watchForm" class="watch-form">
+          <input name="stock_id" placeholder="代號，例如 2330" required />
+          <input name="stock_name" placeholder="名稱，可留空自動帶入" />
+          <input name="buy_zone" placeholder="買進區，例如 580-600" />
+          <input name="stop_loss" placeholder="停損價" />
+          <input name="target_price" placeholder="目標價" />
+          <input name="tags" placeholder="標籤，用逗號分隔" />
+          <textarea name="reason" rows="2" placeholder="加入理由"></textarea>
+          <textarea name="note" rows="3" placeholder="觀察筆記"></textarea>
+          <button type="submit">儲存到本機</button>
+        </form>
+        <div class="utility-row">
+          <button id="exportButton" type="button">匯出 JSON</button>
+          <label class="file-button">
+            匯入 JSON
+            <input id="importInput" type="file" accept="application/json" />
+          </label>
+          <button id="clearButton" class="ghost-danger" type="button">清空本機清單</button>
+        </div>
+        <div id="watchList" class="card-grid empty-state">目前沒有自選股。</div>
+      </section>
+
+      <section class="page" data-page="recommendations">
+        <div class="page-heading">
+          <p class="eyebrow">Daily Picks</p>
+          <h2>每日推薦</h2>
+          <p>來源是本機產生的公開候選快取，不包含私人持股資訊。</p>
+        </div>
+        <div id="recommendationList" class="card-grid empty-state">尚未讀取推薦資料。</div>
+      </section>
+
+      <section class="page" data-page="aiwatch">
+        <div class="page-heading">
+          <p class="eyebrow">AI Watch</p>
+          <h2>AI 盯盤</h2>
+          <p>先用本機規則降低雜訊；之後若要接雲端 AI，再另外加權限與成本限制。</p>
+        </div>
+        <div class="settings-grid">
+          <label>盯盤模式
+            <select id="watchMode">
+              <option value="balanced">平衡盯盤</option>
+              <option value="quiet">簡單少吵</option>
+              <option value="active">積極短線</option>
+            </select>
+          </label>
+          <label>價格提醒冷卻（分鐘）
+            <input id="cooldownMinutes" type="number" min="5" value="30" />
+          </label>
+          <label>急跌提醒（%）
+            <input id="dropAlertPct" type="number" min="1" step="0.5" value="3" />
+          </label>
+          <label>解釋深度
+            <select id="explainDepth">
+              <option value="short">短：一句話</option>
+              <option value="medium">中：結論加原因</option>
+              <option value="deep">深：結論、原因、下一步</option>
+            </select>
+          </label>
+        </div>
+        <button id="saveSettingsButton" type="button">儲存本機設定</button>
+        <p class="muted" id="settingsStatus">設定只存在這台裝置。</p>
+      </section>
+
+      <section class="page" data-page="telegram">
+        <div class="page-heading">
+          <p class="eyebrow">Telegram</p>
+          <h2>Telegram 設定</h2>
+          <p>公開網站只保留教學，不保存任何 Bot 憑證、聊天 ID 或私人設定。</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <h3>1. 建立 Bot</h3>
+            <p>到 Telegram 找 BotFather 建立自己的 Bot，相關憑證請只放在本機或受保護的雲端環境變數。</p>
+          </article>
+          <article class="feature-card">
+            <h3>2. 綁定自己的聊天</h3>
+            <p>取得自己的使用者 ID 後，回到本機 Streamlit 或 Render 私人版設定，不要貼到公開網頁。</p>
+          </article>
+          <article class="feature-card">
+            <h3>3. 測試推播</h3>
+            <p>先用本機 `run_analysis.py status` 或既有 Telegram 工具確認，再決定是否啟用排程。</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="page" data-page="help">
+        <div class="page-heading">
+          <p class="eyebrow">Help</p>
+          <h2>使用說明</h2>
+        </div>
+        <ol class="help-list">
+          <li>先到個股分析輸入股票代號，看公開快取摘要。</li>
+          <li>把要追蹤的股票加入自選清單，填入自己的買進區、停損與理由。</li>
+          <li>換手機前先匯出 JSON，到新裝置後再匯入。</li>
+          <li>這個公開網站不保存私人選股內容；所有資訊都只是研究輔助，不構成投資建議。</li>
+        </ol>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="手機功能選單">
+      <a href="#overview" data-route="overview">總覽</a>
+      <a href="#analysis" data-route="analysis">分析</a>
+      <a href="#watchlist" data-route="watchlist">自選</a>
+      <a href="#recommendations" data-route="recommendations">推薦</a>
+    </nav>
+
+    <script src="/assets/app.js"></script>
+  </body>
+</html>

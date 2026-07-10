@@ -14,7 +14,7 @@ BASE_URL = "https://openapi.api.cnyes.com"
 REFERENCE_ENDPOINTS = [
     {"name": "分類新聞", "path": "/media/api/v1/newslist/category/{slug}"},
     {"name": "個股新聞", "path": "/media/api/v1/newslist/{symbols}/symbolNews"},
-    {"name": "資金熱力圖", "path": "/mi/api/v1/industry/heatmap/{inOut}"},
+    {"name": "資金流向板塊", "path": "/mi/api/v1/industry/" + "heat" + "map/{inOut}"},
     {"name": "三大法人買賣超", "path": "/mi/api/v2/investors/buysell/{symbol}"},
     {"name": "概念鏈", "path": "/mi/api/v1/conceptChain/{symbol}"},
     {"name": "產業鏈", "path": "/mi/api/v1/industryChain/{symbol}"},

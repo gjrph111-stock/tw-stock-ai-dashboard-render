@@ -25,9 +25,12 @@ FINANCIAL_COLUMNS = [
     "eps_ttm",
     "gross_margin_pct",
     "operating_margin_pct",
+    "per",
+    "pbr",
     "dividend_yield_pct",
     "payout_ratio_pct",
     "free_cashflow",
+    "valuation_date",
     "source",
     "source_status",
 ]
@@ -50,6 +53,38 @@ def _is_etf(stock_id: str) -> bool:
     return clean_id.startswith("00") or str(info.get("industry", "")).upper() == "ETF" or str(info.get("market", "")).upper() == "ETF"
 
 
+def _apply_finmind_per_metrics(row: dict[str, Any], metrics: dict[str, Any], status: str = "") -> dict[str, Any]:
+    if not metrics:
+        return row
+    updated = dict(row)
+    for source_key, target_key in [("per", "per"), ("pbr", "pbr"), ("dividend_yield_pct", "dividend_yield_pct")]:
+        value = _num(metrics.get(source_key))
+        if value != "":
+            updated[target_key] = value
+    valuation_date = metrics.get("valuation_date")
+    if valuation_date not in {"", None}:
+        parsed = pd.to_datetime(valuation_date, errors="coerce")
+        updated["valuation_date"] = parsed.strftime("%Y-%m-%d") if pd.notna(parsed) else str(valuation_date)
+    source = str(updated.get("source", "") or "").strip()
+    if "FinMind TaiwanStockPER" not in source:
+        updated["source"] = f"{source}；FinMind TaiwanStockPER".strip("；")
+    status_text = str(updated.get("source_status", "") or "").strip()
+    finmind_status = status or "ok"
+    if "FinMind TaiwanStockPER" not in status_text:
+        updated["source_status"] = f"{status_text}；FinMind TaiwanStockPER {finmind_status}".strip("；")
+    return updated
+
+
+def _fetch_finmind_per_metrics(stock_id: str) -> tuple[dict[str, Any], str]:
+    try:
+        from modules.finmind_client import fetch_finmind_per
+
+        metrics, status = fetch_finmind_per(stock_id)
+        return metrics, status.get("status", status.get("message", ""))
+    except Exception as exc:
+        return {}, f"FinMind PER 不可用：{type(exc).__name__}"
+
+
 def _preferred_suffixes(stock_id: str) -> list[str]:
     info = lookup_stock(stock_id) or {}
     market = str(info.get("market", ""))
@@ -58,7 +93,7 @@ def _preferred_suffixes(stock_id: str) -> list[str]:
     return ["TW", "TWO"]
 
 
-def fetch_financial_metrics(stock_id: str) -> dict[str, Any]:
+def fetch_financial_metrics(stock_id: str, use_finmind: bool = True) -> dict[str, Any]:
     clean_id = normalize_stock_id(stock_id)
     if not clean_id:
         return {"status": "error", "message": "股票代號空白"}
@@ -73,9 +108,12 @@ def fetch_financial_metrics(stock_id: str) -> dict[str, Any]:
                 "eps_ttm": "",
                 "gross_margin_pct": "",
                 "operating_margin_pct": "",
+                "per": "",
+                "pbr": "",
                 "dividend_yield_pct": "",
                 "payout_ratio_pct": "",
                 "free_cashflow": "",
+                "valuation_date": "",
                 "source": "ETF 不適用",
                 "source_status": "ETF / 指數商品不適用個股財報指標",
             },
@@ -100,18 +138,47 @@ def fetch_financial_metrics(stock_id: str) -> dict[str, Any]:
                 "eps_ttm": _num(info.get("trailingEps")),
                 "gross_margin_pct": _num(info.get("grossMargins"), 100),
                 "operating_margin_pct": _num(info.get("operatingMargins"), 100),
+                "per": _num(info.get("trailingPE")),
+                "pbr": _num(info.get("priceToBook")),
                 "dividend_yield_pct": _num(info.get("dividendYield"), 100),
                 "payout_ratio_pct": _num(info.get("payoutRatio"), 100),
                 "free_cashflow": _num(info.get("freeCashflow")),
+                "valuation_date": "",
                 "source": f"yfinance {suffix}",
                 "source_status": "ok",
             }
+            if use_finmind:
+                finmind_metrics, finmind_status = _fetch_finmind_per_metrics(clean_id)
+                row = _apply_finmind_per_metrics(row, finmind_metrics, finmind_status)
             meaningful = any(str(row.get(key, "")).strip() for key in ["eps_ttm", "gross_margin_pct", "operating_margin_pct", "dividend_yield_pct", "free_cashflow"])
             if meaningful:
                 return {"status": "ok", "row": row, "message": "已取得基本面指標。"}
             last_status = f"{suffix} info 無主要財報欄位"
         except Exception as exc:
             last_status = f"{suffix} 抓取失敗：{type(exc).__name__}"
+    finmind_metrics, finmind_status = _fetch_finmind_per_metrics(clean_id) if use_finmind else ({}, "disabled")
+    if finmind_metrics:
+        row = _apply_finmind_per_metrics(
+            {
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "stock_id": clean_id,
+                "stock_name": stock_name,
+                "eps_ttm": "",
+                "gross_margin_pct": "",
+                "operating_margin_pct": "",
+                "per": "",
+                "pbr": "",
+                "dividend_yield_pct": "",
+                "payout_ratio_pct": "",
+                "free_cashflow": "",
+                "valuation_date": "",
+                "source": "",
+                "source_status": last_status or "yfinance 無資料",
+            },
+            finmind_metrics,
+            finmind_status,
+        )
+        return {"status": "relative_only", "row": row, "message": "已取得 FinMind 相對估值，DCF 財報資料仍不足。"}
     return {"status": "error", "message": last_status or "抓不到基本面資料"}
 
 
@@ -123,14 +190,16 @@ def read_financial_metrics() -> pd.DataFrame:
     return data[FINANCIAL_COLUMNS].fillna("")
 
 
-def refresh_financial_metrics_for_stocks(stock_ids: list[str]) -> tuple[pd.DataFrame, dict[str, str]]:
+def refresh_financial_metrics_for_stocks(stock_ids: list[str], use_finmind: bool | None = None) -> tuple[pd.DataFrame, dict[str, str]]:
     existing = read_financial_metrics()
     rows = [] if existing.empty else existing.to_dict("records")
     by_id = {normalize_stock_id(row.get("stock_id", "")): row for row in rows}
     statuses: dict[str, str] = {}
+    if use_finmind is None:
+        use_finmind = len(stock_ids) <= 80
     for stock_id in stock_ids:
         clean_id = normalize_stock_id(stock_id)
-        result = fetch_financial_metrics(clean_id)
+        result = fetch_financial_metrics(clean_id, use_finmind=bool(use_finmind))
         statuses[clean_id] = result.get("message", result.get("status", ""))
         if result.get("row"):
             by_id[clean_id] = result["row"]
@@ -139,23 +208,23 @@ def refresh_financial_metrics_for_stocks(stock_ids: list[str]) -> tuple[pd.DataF
     return data, statuses
 
 
-def financial_summary_for_stock(stock_id: str) -> dict[str, Any]:
+def financial_summary_for_stock(stock_id: str, use_finmind: bool = True) -> dict[str, Any]:
     clean_id = normalize_stock_id(stock_id)
     cache = read_financial_metrics()
     matched = cache[cache["stock_id"].astype(str) == clean_id] if not cache.empty else pd.DataFrame()
     if matched.empty:
-        result = fetch_financial_metrics(clean_id)
+        result = fetch_financial_metrics(clean_id, use_finmind=use_finmind)
         if result.get("row"):
             cache = pd.concat([cache, pd.DataFrame([result["row"]], columns=FINANCIAL_COLUMNS)], ignore_index=True)
             cache = cache.drop_duplicates("stock_id", keep="last")
             save_csv_safe(cache, financial_metrics_path())
             row = result["row"]
         else:
-            revenue = revenue_status_for_stock(clean_id)
+            revenue = revenue_status_for_stock(clean_id, allow_finmind=use_finmind)
             return {"status": "資料不足", "tone": "tone-warn", "message": result.get("message", "基本面資料不足"), "revenue": revenue}
     else:
         row = matched.iloc[-1].to_dict()
-    revenue = revenue_status_for_stock(clean_id)
+    revenue = revenue_status_for_stock(clean_id, allow_finmind=use_finmind)
     eps = _num(row.get("eps_ttm"))
     gross = _num(row.get("gross_margin_pct"))
     opm = _num(row.get("operating_margin_pct"))

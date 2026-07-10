@@ -249,8 +249,8 @@ def build_stock_profile(stock_id: str, stock_name: str = "", market: str = "", i
     except Exception as exc:
         analysis = {"error": f"{type(exc).__name__}: {exc}"}
 
-    financial = financial_summary_for_stock(clean_id)
-    revenue = revenue_status_for_stock(clean_id)
+    financial = financial_summary_for_stock(clean_id, use_finmind=False)
+    revenue = revenue_status_for_stock(clean_id, allow_finmind=False)
     chip = _chip_status(clean_id)
 
     close = analysis.get("close") if "error" not in analysis else None
@@ -379,7 +379,7 @@ def run_full_market_backfill(
             else:
                 error = "價格資料不足"
             try:
-                refresh_financial_metrics_for_stocks([stock_id])
+                refresh_financial_metrics_for_stocks([stock_id], use_finmind=False)
             except Exception as exc:
                 error = f"{error}；財務更新失敗 {type(exc).__name__}".strip("；")
             profile = build_stock_profile(

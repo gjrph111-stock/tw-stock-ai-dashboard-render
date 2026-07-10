@@ -21,3 +21,7 @@ mobile_site/.netlify/
 mobile_site/.env
 mobile_site/.env.*
 mobile_site/node_modules/
+picker_site/.netlify/
+picker_site/.env
+picker_site/.env.*
+picker_site/node_modules/

@@ -4,18 +4,31 @@ import streamlit as st
 
 from modules.asset_classifier import classify_asset
 from modules.chart_engine import build_trading_chart
-from modules.chip_data import build_capital_rotation_rows, chip_bias, get_chip_summary, read_chip_cache, refresh_chip_cache
+from modules.chip_data import build_capital_rotation_rows, chip_bias, classify_capital_rotation_theme, get_chip_summary, read_chip_cache, refresh_chip_cache
 from modules.data_loader import fetch_stock_price, get_data_path, read_csv_safe
 from modules.financial_metrics import financial_summary_for_stock, refresh_financial_metrics_for_stocks
+from modules.market_radar import stock_industry_radar
+from modules.major_holder_data import (
+    build_major_holder_history_chart,
+    get_major_holder_history,
+    get_major_holder_summary,
+    major_holder_chip_cross_signal,
+    major_holder_composite_chip_signal,
+    major_holder_price_reaction_signal,
+    major_holder_streak,
+)
+from modules.news_analyzer import read_news_impact_events
 from modules.portfolio_ledger import analyze_trade_quality, build_holdings_from_trades, read_trades
 from modules.shioaji_client import get_snapshot
 from modules.stock_analyzer import analyze_single_stock, build_operation_suggestion
 from modules.stock_master import lookup_stock, read_stock_master, resolve_stock_name
+from modules.stock_price_source_compare import compare_stock_price_sources, describe_price_source
 from modules.stock_research_report import build_financial_health_summary, build_stock_research_report
 from modules.technical_indicators import add_technical_indicators
 from modules.technical_strategy_report import generate_technical_strategy_cards
 from modules.ui_components import apply_theme, badge, bullet_card, dark_plotly_layout, empty_state, fmt_int, fmt_number, metric_card, render_hero, render_record_card, render_top_nav, section_header
 from modules.valuation import calculate_dcf_valuation
+from modules.win_rate_gate import build_win_rate_gate
 from modules.win_rate_filter import analyze_win_rate_filters
 from modules.watchlist_ranker import build_buy_price_zone, build_buy_readiness, rank_watchlist_stock
 
@@ -268,11 +281,67 @@ def render_today_operation_panel(result: dict, latest: pd.Series) -> None:
         metric_card("下一步", _next_step_for_gate(result), "本機規則摘要", _gate_tone(result.get("action_gate")))
 
 
+def render_industry_radar_panel(stock_id: str) -> None:
+    radar = stock_industry_radar(stock_id)
+    section_header("所屬產業雷達", "讀取市場雷達快取，不在個股頁即時重抓全市場。")
+    if radar.get("status") != "ok":
+        empty_state(f"{radar.get('message', '尚無市場雷達快取。')} 可到「市場雷達」頁更新。")
+        return
+    change = float(radar.get("stock_change_pct", 0) or 0)
+    industry_avg = float(radar.get("industry_avg_change_pct", 0) or 0)
+    theme_avg = float(radar.get("theme_avg_change_pct", 0) or 0)
+    cols = st.columns(4)
+    with cols[0]:
+        metric_card("產業類股", radar.get("sub_industry", radar.get("industry", "未分類")), f"{radar.get('industry', '未分類')}｜{radar.get('theme_group', '未分類')}", "tone-accent")
+    with cols[1]:
+        metric_card("個股漲跌", f"{change:+.2f}%", f"快取 {str(radar.get('snapshot_time', ''))[:16]}", "tone-up" if change > 0 else "tone-down" if change < 0 else "tone-muted")
+    with cols[2]:
+        metric_card("同族群平均", f"{theme_avg:+.2f}%", f"大產業 {industry_avg:+.2f}%", "tone-up" if theme_avg > 0 else "tone-down" if theme_avg < 0 else "tone-muted")
+    with cols[3]:
+        metric_card("同族群排名", f"{radar.get('theme_rank', '--')}/{radar.get('theme_count', '--')}", f"同業 {radar.get('industry_rank', '--')}/{radar.get('industry_count', '--')}", "tone-accent")
+    st.caption("完整市場背景請到上方導覽的「市場雷達」頁；此處只做產業相對強弱提示。")
+
+
+def render_news_hit_panel(stock_id: str, stock_name: str) -> None:
+    section_header("新聞命中狀態", "重大新聞只做風險與研究優先序，不直接產生買賣指令。")
+    impacts = read_news_impact_events()
+    if impacts.empty:
+        empty_state("目前沒有重大新聞快取。可到「操盤雷達」更新新聞事件。")
+        return
+    sid = str(stock_id).strip()
+    matched = impacts[
+        impacts["affected_stock_ids"].astype(str).str.contains(rf"(^|、){sid}(、|$)", regex=True, na=False)
+        | impacts["affected_stocks"].astype(str).str.contains(str(stock_name), regex=False, na=False)
+    ].copy()
+    if matched.empty:
+        metric_card("重大新聞", "未命中", "目前沒有直接關聯事件", "tone-muted")
+        st.caption("若新聞只屬於大盤或產業背景，會顯示在操盤雷達，不會硬套到單一股票。")
+        return
+    matched["impact_score"] = pd.to_numeric(matched["impact_score"], errors="coerce").fillna(0)
+    matched = matched.sort_values(["impact_score", "published"], ascending=[False, False]).head(3)
+    cols = st.columns(min(3, len(matched)))
+    for index, row in enumerate(matched.to_dict("records")):
+        with cols[index % len(cols)]:
+            render_record_card(
+                row.get("title", "重大新聞"),
+                f"{row.get('impact_level')}｜{row.get('source_name')}｜{str(row.get('published', ''))[:16]}",
+                {
+                    "主題": row.get("theme_keywords", "未偵測"),
+                    "風險": row.get("risk_keywords", "未偵測"),
+                    "下一步": row.get("next_check", "回個股頁確認量價與風控。"),
+                },
+                badges=[row.get("confidence", ""), "不當買賣指令"],
+                score=row.get("impact_score", ""),
+                score_tone="tone-warn" if row.get("impact_level") in {"重大", "高"} else "tone-accent",
+            )
+
+
 def render_stockintelli_overview(result: dict, stock_id: str, stock_name: str, latest: pd.Series) -> None:
     section_header("StockIntelli 風格總覽", "以本機資料重建資訊架構；缺資料時保留資料不足，不複製外站專有內容。")
     financial = financial_summary_for_stock(stock_id)
     revenue = financial.get("revenue", {}) or {}
     chip = get_chip_summary(stock_id, allow_refresh=False)
+    major_holder = get_major_holder_summary(stock_id)
     decision = _next_step_for_gate(result)
     cards = [
         (
@@ -315,17 +384,17 @@ def render_stockintelli_overview(result: dict, stock_id: str, stock_name: str, l
             "tone-accent" if chip.get("status") == "ok" else "tone-warn",
         ),
         (
-            "當日分點追蹤",
-            "本機第一版",
+            "400 張大戶增減",
+            major_holder.get("source", "major_holder_cache.csv"),
             {
-                "狀態": "資料不足",
-                "說明": "尚未接分點明細來源",
-                "替代觀察": "目前以本機日 K、成交量與籌碼資料輔助",
-                "成交量": fmt_int(latest.get("volume")),
+                "判讀": major_holder.get("trend_label", "資料不足"),
+                "大戶人數": fmt_number(major_holder.get("holders_400_lot"), 0),
+                "近一期增減": fmt_number(major_holder.get("holders_400_lot_change"), 0),
+                "資料日期": major_holder.get("date", "資料不足"),
             },
-            ["分點", "待接資料"],
-            "待接",
-            "tone-muted",
+            [major_holder.get("status", "資料不足"), "400張大戶"],
+            major_holder.get("trend_label", "資料不足"),
+            "tone-accent" if major_holder.get("trend_label") == "大戶增加" else "tone-warn" if major_holder.get("trend_label") == "大戶減少" else "tone-muted",
         ),
         (
             "營收成長動能",
@@ -686,9 +755,12 @@ def render_buy_readiness_panel(result: dict, stock_id: str, stock_name: str) -> 
     section_header("買進價格區間與檢查表", "先看可觀察買進區，再看趨勢、量價、籌碼與輪動；研究參考，不構成投資建議。")
     stock_info = lookup_stock(stock_id) or {}
     industry = str(stock_info.get("industry", "") or stock_info.get("market", "") or "未分類")
+    theme_info = classify_capital_rotation_theme(stock_id, stock_name, industry)
     chip = get_chip_summary(stock_id, allow_refresh=False)
     rotation_rows = build_capital_rotation_rows(read_chip_cache(), read_stock_master(auto_refresh=False))
-    rotation_lookup = {str(row.get("industry", "")): row for row in rotation_rows.fillna("").to_dict("records")}
+    rotation_records = rotation_rows.fillna("").to_dict("records")
+    rotation_lookup = {str(row.get("industry", "")): row for row in rotation_records}
+    theme_rotation = next((row for row in rotation_records if str(row.get("sub_industry", "")) == theme_info.get("sub_industry")), None)
     rank_info = rank_watchlist_stock(result)
     zone = build_buy_price_zone(result)
     readiness = build_buy_readiness(
@@ -699,7 +771,7 @@ def render_buy_readiness_panel(result: dict, stock_id: str, stock_name: str) -> 
             "stock_name": stock_name,
             "industry": industry,
             "chip_status": chip_bias(chip),
-            "rotation_status": (rotation_lookup.get(industry) or {}).get("rotation_status", "資料不足"),
+            "rotation_status": (theme_rotation or rotation_lookup.get(industry) or {}).get("rotation_status", "資料不足"),
         },
         rotation_lookup=rotation_lookup,
     )
@@ -718,7 +790,12 @@ def render_buy_readiness_panel(result: dict, stock_id: str, stock_name: str) -> 
     with detail_cols[1]:
         metric_card("籌碼", chip_bias(chip), "外資 / 投信 / 自營", "tone-warn" if "偏空" in chip_bias(chip) else "tone-accent")
     with detail_cols[2]:
-        metric_card("輪動族群", readiness.get("rotation_status", "資料不足"), industry, "tone-accent" if readiness.get("rotation_status") in {"法人同步流入", "投信主導", "外資回補"} else "tone-warn")
+        metric_card(
+            "輪動族群",
+            readiness.get("rotation_status", "資料不足"),
+            f"{theme_info.get('sub_industry', industry)}｜{theme_info.get('theme_group', industry)}",
+            "tone-accent" if readiness.get("rotation_status") in {"法人同步流入", "投信主導", "外資回補"} else "tone-warn",
+        )
     rr_cols = st.columns(2)
     with rr_cols[0]:
         metric_card("風險報酬", readiness.get("reward_risk_status", "資料不足"), f"R/R {readiness.get('risk_reward_ratio') or '--'}", "tone-accent" if readiness.get("reward_risk_status") in {"風險報酬佳", "風險報酬可接受"} else "tone-warn")
@@ -803,7 +880,8 @@ def render_stock_header(result: dict, price_df: pd.DataFrame, stock_name: str) -
     volume_ratio = volume / volume_ma5 if volume_ma5 else 0
     tone = "tone-up" if change >= 0 else "tone-down"
     quality = result.get("data_quality", {}) or {}
-    chart_source = "永豐 K 線" if price_df.attrs.get("source") == "shioaji" else ("本機快取" if price_df.attrs.get("source") == "cache" else "備援行情")
+    source_name = price_df.attrs.get("source")
+    chart_source = "永豐 K 線" if source_name == "shioaji" else "FinMind 備援" if source_name == "finmind" else ("本機快取" if source_name == "cache" else "備援行情")
 
     st.markdown(
         f"""
@@ -840,6 +918,38 @@ def render_stock_header(result: dict, price_df: pd.DataFrame, stock_name: str) -
         metric_card("資料品質", quality.get("quality_status", "--"), f"{quality.get('latest_date', '')}｜{quality.get('bar_count', 0)} 根", quality.get("quality_tone", "tone-warn"))
     if quality.get("quality_warning"):
         st.warning(f"資料品質提醒：{quality.get('quality_warning')}")
+    st.caption(f"行情資料來源：{chart_source}｜{price_df.attrs.get('source_status', result.get('price_source_status', '來源狀態不明'))}")
+
+
+def render_chart_source_status(price_df: pd.DataFrame, stock_id: str, period: str) -> None:
+    source_key = str(price_df.attrs.get("source", "auto") or "auto")
+    current = describe_price_source(source_key, price_df)
+    section_header(
+        f"三竹風格走勢圖（目前資料源：{current.get('來源', source_key)}）",
+        "本頁只顯示一張主走勢圖；Shioaji、FinMind、yfinance 與本機快取的差異用表格比較。",
+    )
+    cols = st.columns(5)
+    with cols[0]:
+        metric_card("目前資料源", current.get("來源", "資料不足"), current.get("說明", ""), "tone-accent" if current.get("狀態") == "可用" else "tone-warn")
+    with cols[1]:
+        metric_card("最新日期", current.get("最新日期", "資料不足"), f"{current.get('資料筆數', 0)} 筆", "tone-accent")
+    with cols[2]:
+        metric_card("最後收盤", fmt_number(current.get("最後收盤"), 2) if current.get("最後收盤") != "--" else "--", "主圖 OHLCV", "tone-accent")
+    with cols[3]:
+        metric_card("即時合併", current.get("即時合併", "無"), "Shioaji snapshot", "tone-accent" if current.get("即時合併") == "有" else "tone-muted")
+    with cols[4]:
+        warning = current.get("品質提醒", "無")
+        metric_card("OHLC 品質", "需確認" if warning != "無" else "正常", warning, "tone-warn" if warning != "無" else "tone-accent")
+
+    with st.expander("比較 Shioaji / FinMind / yfinance / 本機快取", expanded=False):
+        st.caption("比較表只在按下按鈕後讀取，避免個股頁每次開啟都重抓多個來源。")
+        if st.button("讀取資料源比較", key=f"price_source_compare_{stock_id}_{period}", width="stretch"):
+            st.session_state[f"price_source_compare_rows_{stock_id}_{period}"] = compare_stock_price_sources(stock_id, period=period)
+        rows = st.session_state.get(f"price_source_compare_rows_{stock_id}_{period}", [])
+        if rows:
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+        else:
+            empty_state("尚未讀取資料源比較。按上方按鈕後會列出每個來源的最新日期、筆數、最後收盤與品質提醒。")
 
 
 def build_stock_chart(indicator_df: pd.DataFrame, overlays: list[str], sub_indicator: str, result: dict):
@@ -853,7 +963,8 @@ def load_daily_stock_analysis(stock_id: str, stock_name: str, period: str):
     if price_df.empty:
         return price_df, pd.DataFrame(), {"stock_id": stock_id, "stock_name": stock_name, "error": "抓不到股價資料，請確認股票代號是否正確，或稍後再試。"}
     indicator_df = add_technical_indicators(price_df)
-    result = analyze_single_stock(stock_id, stock_name, neutral_scores, period=period)
+    indicator_df.attrs.update(price_df.attrs)
+    result = analyze_single_stock(stock_id, stock_name, neutral_scores, period=period, price_data=price_df)
     return price_df, indicator_df, result
 
 
@@ -976,14 +1087,11 @@ if feature_tab == "概覽":
     render_stock_dashboard(result, indicator_df)
     render_today_operation_panel(result, latest)
     render_buy_readiness_panel(result, stock_id, stock_name)
+    render_industry_radar_panel(stock_id)
+    render_news_hit_panel(stock_id, stock_name)
     render_stockintelli_overview(result, stock_id, stock_name, latest)
 
-    chart_source_text = (
-        "永豐 Shioaji Kbars 已接上，使用永豐 K 線重建走勢圖。"
-        if indicator_df.attrs.get("source") == "shioaji"
-        else ("目前使用本機價格快取重建走勢圖。" if indicator_df.attrs.get("source") == "cache" else "永豐 Kbars 目前無資料，已自動改用備援行情重建走勢圖。")
-    )
-    section_header("三竹風格走勢圖", f"{chart_source_text} 固定使用三竹看盤樣式：K 線、MACD、成交量與 KD 分層顯示。")
+    render_chart_source_status(indicator_df, stock_id, period)
     chart_template = st.radio("圖表模板", ["波段追蹤", "短線交易", "風控檢查"], horizontal=True, key="chart_template")
     template_defaults = {
         "波段追蹤": ["MA5", "MA10", "MA20", "MA60", "VWAP", "支撐壓力", "買點停損"],
@@ -1093,7 +1201,7 @@ elif feature_tab == "基本面":
         st.success(statuses.get(stock_id, "已更新。"))
     financial = financial_summary_for_stock(stock_id)
     revenue = financial.get("revenue", {}) or {}
-    basic_cols = st.columns(4)
+    basic_cols = st.columns(5)
     with basic_cols[0]:
         metric_card("基本面狀態", financial.get("status", "資料不足"), financial.get("message", ""), financial.get("tone", "tone-warn"))
     with basic_cols[1]:
@@ -1102,6 +1210,8 @@ elif feature_tab == "基本面":
         metric_card("EPS TTM", fmt_number(financial.get("eps_ttm"), 2), "近 12 個月每股盈餘", "tone-accent")
     with basic_cols[3]:
         metric_card("股利殖利率", f"{fmt_number(financial.get('dividend_yield_pct'), 2)}%", "可得則顯示", "tone-accent")
+    with basic_cols[4]:
+        metric_card("PER / PBR", f"{fmt_number(financial.get('per'), 2)} / {fmt_number(financial.get('pbr'), 2)}", financial.get("valuation_date", "相對估值日期不足"), "tone-accent")
     render_record_card(
         f"{stock_name} {stock_id} 基本面摘要",
         financial.get("source_status", "資料不足"),
@@ -1109,6 +1219,8 @@ elif feature_tab == "基本面":
             "營收趨勢": revenue.get("message", "資料不足"),
             "毛利率": f"{fmt_number(financial.get('gross_margin_pct'), 2)}%",
             "營益率": f"{fmt_number(financial.get('operating_margin_pct'), 2)}%",
+            "PER / PBR": f"{fmt_number(financial.get('per'), 2)} / {fmt_number(financial.get('pbr'), 2)}",
+            "相對估值日期": financial.get("valuation_date", "資料不足"),
             "股利支付率": f"{fmt_number(financial.get('payout_ratio_pct'), 2)}%",
             "自由現金流": fmt_number(financial.get("free_cashflow"), 0),
             "資料來源": financial.get("source", "資料不足"),
@@ -1177,6 +1289,41 @@ elif feature_tab == "技術策略":
                     score=item.get("score_delta", ""),
                     score_tone=item.get("tone", "tone-accent"),
                 )
+    holder_history_for_gate = get_major_holder_history(stock_id)
+    gate_row = {
+        "stock_id": stock_id,
+        "stock_name": stock_name,
+        "current_price": latest.get("close"),
+        "stop_loss_zone": result.get("short_stop") or result.get("swing_stop") or result.get("hard_stop"),
+        "quality_label": "量價轉強" if str(latest.get("price_volume_status", "")) == "放量上漲" else "到價觀察",
+        "risk_light": "紅燈" if "風控" in str(win_rate.get("summary_status", "")) or "風險" in str(win_rate.get("summary_status", "")) else "黃燈",
+        "chip_signal_light": "黃燈",
+        "theme_group": classify_capital_rotation_theme(stock_id, stock_name, lookup_stock(stock_id).get("industry", "") if lookup_stock(stock_id) else "").get("theme_group", ""),
+    }
+    gate = build_win_rate_gate(gate_row, major_holder_history=holder_history_for_gate)
+    section_header("勝率守門員", "把技術、風控、400 張大戶、新聞與推薦回測整合成進場前濾網；只作研究輔助。")
+    gate_cols = st.columns(4)
+    with gate_cols[0]:
+        metric_card("守門狀態", gate.get("gate_status", "等待確認"), f"等級 {gate.get('win_rate_grade', 'C')}", "tone-up" if gate.get("gate_status") == "可提醒" else "tone-warn")
+    with gate_cols[1]:
+        metric_card("守門分數", fmt_number(gate.get("win_rate_gate_score"), 0), "正分提高排序，負分降權", "tone-accent" if float(gate.get("win_rate_gate_score", 0) or 0) >= 0 else "tone-warn")
+    with gate_cols[2]:
+        metric_card("3日勝率", f"{fmt_number(gate.get('effectiveness_win_rate_3d_pct'), 1)}%", f"樣本 {gate.get('effectiveness_evaluated_count', 0)}", "tone-accent")
+    with gate_cols[3]:
+        metric_card("是否可推播", "可" if gate.get("pass_level") == "push" else "否", gate.get("pass_level", "watch"), "tone-up" if gate.get("pass_level") == "push" else "tone-muted")
+    render_record_card(
+        "勝率守門摘要",
+        gate.get("gate_status", "等待確認"),
+        {
+            "主要加分": gate.get("boost_reason_text", "資料不足"),
+            "主要阻擋": gate.get("block_reason_text", "資料不足"),
+            "樣本狀態": gate.get("sample_status", "資料不足"),
+            "提醒": "守門員只影響推薦排序與提醒分級，不構成買賣建議。",
+        },
+        badges=[gate.get("win_rate_grade", "C"), gate.get("gate_status", "等待確認")],
+        score=gate.get("win_rate_gate_score", 0),
+        score_tone="tone-accent" if float(gate.get("win_rate_gate_score", 0) or 0) >= 0 else "tone-warn",
+    )
     section_header("技術策略說明", "以下仍是研究排序，不是買進訊號。")
     for index in range(0, len(cards), 2):
         cols = st.columns(2)
@@ -1295,6 +1442,93 @@ elif feature_tab == "籌碼":
             },
             badges=[chip_bias(chip), chip.get("market", "")],
         )
+    major_holder = get_major_holder_summary(stock_id)
+    section_header("400 張大戶連續柱狀圖", "讀取本機 major_holder_cache.csv；有兩期以上資料會顯示連續柱狀圖，資料不足時不硬編數值。")
+    holder_cols = st.columns(4)
+    with holder_cols[0]:
+        metric_card("大戶判讀", major_holder.get("trend_label", "資料不足"), major_holder.get("date", "尚無日期"), "tone-accent" if major_holder.get("trend_label") == "大戶增加" else "tone-warn" if major_holder.get("trend_label") == "大戶減少" else "tone-muted")
+    with holder_cols[1]:
+        metric_card("400張以上人數", fmt_number(major_holder.get("holders_400_lot"), 0), major_holder.get("source", "major_holder_cache.csv"), "tone-accent")
+    with holder_cols[2]:
+        metric_card("近一期增減", fmt_number(major_holder.get("holders_400_lot_change"), 0), f"{fmt_number(major_holder.get('holders_400_lot_change_pct'), 2)}%", "tone-up" if float(major_holder.get("holders_400_lot_change") or 0) > 0 else "tone-down" if float(major_holder.get("holders_400_lot_change") or 0) < 0 else "tone-muted")
+    with holder_cols[3]:
+        status_tone = "tone-muted" if major_holder.get("status") in {"ok", "latest_only"} else "tone-warn"
+        metric_card("資料狀態", major_holder.get("status", "資料不足"), major_holder.get("updated_at", ""), status_tone)
+    if major_holder.get("status") not in {"ok", "latest_only"}:
+        st.info(major_holder.get("message", "目前沒有 400 張大戶資料。"))
+    holder_history = get_major_holder_history(stock_id)
+    holder_streak = major_holder_streak(holder_history)
+    st.info(holder_streak.get("message", "400 張大戶連續增減狀態資料不足。"))
+    holder_price_reaction = major_holder_price_reaction_signal(holder_history, price_df)
+    render_record_card(
+        "大戶 × 股價反應",
+        holder_price_reaction.get("status", "資料不足"),
+        {
+            "400張大戶": holder_price_reaction.get("holder_status", holder_streak.get("status", "資料不足")),
+            "區間收盤價變化": f"{holder_price_reaction.get('price_change_pct')}%" if holder_price_reaction.get("price_change_pct") != "" else "資料不足",
+            "判讀": holder_price_reaction.get("message", "資料不足"),
+            "提醒": "股價跟進只代表籌碼與價格同向，仍需檢查買進區、新聞風險與停損。",
+        },
+        badges=[holder_price_reaction.get("status", "資料不足")],
+        score=holder_price_reaction.get("status", "資料不足"),
+        score_tone=holder_price_reaction.get("tone", "tone-muted"),
+    )
+    holder_chip_cross = major_holder_chip_cross_signal(holder_history, chip)
+    composite_chip = major_holder_composite_chip_signal(holder_history, chip)
+    render_record_card(
+        "綜合籌碼燈號",
+        composite_chip.get("risk_light", "黃燈"),
+        {
+            "品質標籤": composite_chip.get("quality_label", "籌碼資料不足"),
+            "400張大戶": composite_chip.get("holder_status", "資料不足"),
+            "法人合計": fmt_number(composite_chip.get("institutional_net"), 0),
+            "融資增減": fmt_number(composite_chip.get("margin_change"), 0),
+            "融券增減": fmt_number(composite_chip.get("short_change"), 0),
+            "判讀": composite_chip.get("message", "資料不足"),
+        },
+        badges=[composite_chip.get("risk_light", "黃燈"), composite_chip.get("quality_label", "籌碼資料不足")],
+        score=composite_chip.get("risk_light", "黃燈"),
+        score_tone=composite_chip.get("tone", "tone-muted"),
+    )
+    render_record_card(
+        "大戶 × 法人交叉判讀",
+        holder_chip_cross.get("status", "資料不足"),
+        {
+            "400張大戶": holder_chip_cross.get("holder_status", "資料不足"),
+            "法人合計": fmt_number(holder_chip_cross.get("institutional_net"), 0),
+            "判讀": holder_chip_cross.get("message", "資料不足"),
+            "提醒": "籌碼同步只提高研究優先序，不構成買賣建議。",
+        },
+        badges=[holder_chip_cross.get("status", "資料不足"), chip.get("status", "資料不足")],
+        score=holder_chip_cross.get("status", "資料不足"),
+        score_tone=holder_chip_cross.get("tone", "tone-muted"),
+    )
+    holder_fig, holder_chart_status = build_major_holder_history_chart(holder_history, price_data=price_df)
+    if holder_fig is not None:
+        st.plotly_chart(dark_plotly_layout(holder_fig, height=430), width="stretch", config={"displayModeBar": False, "responsive": True})
+        latest_source = holder_history.iloc[-1].get("source", "major_holder_cache.csv") if not holder_history.empty else "major_holder_cache.csv"
+        price_note = "已覆疊收盤價" if holder_chart_status.get("price_overlay") == "ok" else "收盤價資料不足，僅顯示大戶資料"
+        st.caption(
+            f"資料來源：{latest_source}｜資料期間：{holder_history.iloc[0].get('date')} ～ {holder_history.iloc[-1].get('date')}｜"
+            f"{price_note}｜藍色主柱代表 400 張以上大戶人數，紅/綠副柱代表近一期增減；僅供研究輔助，不構成投資建議。"
+        )
+        with st.expander("查看 400 張大戶歷史資料", expanded=False):
+            st.dataframe(
+                holder_history.rename(
+                    columns={
+                        "date": "日期",
+                        "holders_400_lot": "400張以上大戶人數",
+                        "holders_400_lot_change": "近一期增減",
+                        "holders_400_lot_change_pct": "占比變化",
+                        "source": "來源",
+                        "status": "狀態",
+                    }
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+    else:
+        st.info(holder_chart_status.get("message", "400 張大戶資料點不足，暫無趨勢圖。"))
 
 elif feature_tab == "新聞":
     render_related_news(stock_id, stock_name)

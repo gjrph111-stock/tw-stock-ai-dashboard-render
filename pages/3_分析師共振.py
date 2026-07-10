@@ -8,7 +8,9 @@ from modules.csv_manager import normalize_stock_id
 from modules.data_loader import get_data_path, read_csv_safe
 from modules.chip_data import build_capital_rotation_rows, read_chip_cache
 from modules.cnyes_openapi import cnyes_openapi_status
-from modules.news_analyzer import analyze_news_items
+from modules.news_analyzer import analyze_news_items, build_news_impact_events, read_news_impact_events, save_news_impact_events
+from modules.news_rotation_crosscheck import build_news_rotation_crosscheck
+from modules.theme_backtest import build_theme_backtest, read_theme_backtest, summarize_theme_backtest
 from modules.news_fetcher import (
     DEFAULT_NEWS_SOURCES,
     ensure_default_news_sources,
@@ -387,6 +389,9 @@ def render_event_decision_card(row: dict, tone: str) -> None:
 news_sources = read_news_sources()
 news_items = read_news_items()
 news_flash = analyze_news_items(news_items)
+news_impacts = read_news_impact_events()
+if news_impacts.empty and not news_flash.empty:
+    news_impacts = build_news_impact_events(news_flash)
 holding_ids = load_stock_id_set("holdings.csv", holdings=True)
 watch_ids = load_stock_id_set("watchlist.csv")
 holdings_df = read_csv_safe(get_data_path("holdings.csv"))
@@ -406,6 +411,8 @@ with top_cols[1]:
             news_items = fetch_news_from_sources(news_sources, limit_per_source=limit)
             save_news_items(news_items)
             news_flash = analyze_news_items(news_items)
+            news_impacts = build_news_impact_events(news_flash)
+            save_news_impact_events(news_impacts)
             summary = build_radar_summary(news_flash, holding_ids, watch_ids)
             event_rows = build_event_decision_rows(news_flash, holding_ids, watch_ids)
             event_summary = build_event_decision_summary(event_rows, news_items)
@@ -428,7 +435,86 @@ with radar_cols[3]:
 with radar_cols[4]:
     metric_card("資料新鮮度", str(event_summary["freshness"]), "公開來源 metadata", "tone-accent" if event_rows else "tone-warn")
 
-section_header("資金輪動雷達", "依外資、投信、自營與三大法人買賣超彙總到產業；先看資金流向，再回個股確認買點。")
+section_header("重大新聞雷達", "官方公告與高可信來源優先；分數代表需要確認，不是買賣訊號。")
+if news_impacts.empty:
+    empty_state("目前沒有重大新聞事件。可按上方「更新操盤雷達」重新抓取與回補。")
+else:
+    impact_cols = st.columns(2)
+    for index, row in enumerate(news_impacts.fillna("").head(8).to_dict("records"), start=1):
+        score = row.get("impact_score", "")
+        level = str(row.get("impact_level", ""))
+        tone = "tone-warn" if level in {"重大", "高"} else "tone-accent"
+        with impact_cols[(index - 1) % 2]:
+            bullet_card(
+                f"#{index} {row.get('title', '未命名重大事件')}",
+                f"{row.get('impact_level')}｜{row.get('source_name')}｜{str(row.get('published', ''))[:16]}",
+                {
+                    "主題": row.get("theme_keywords", "未偵測"),
+                    "影響候選": row.get("affected_stocks", "未偵測"),
+                    "下一步": row.get("next_check", "只作研究背景，不追新聞。"),
+                },
+                badges=[row.get("impact_level", ""), row.get("confidence", ""), row.get("included_in_report", "")],
+                score=score,
+                tone=tone,
+            )
+
+section_header("新聞 × 資金交叉驗證", "把重大新聞主題與細產業資金輪動放在一起看；新聞熱不代表可以追價。")
+crosscheck_rows = build_news_rotation_crosscheck(news_impacts, rotation_rows=rotation_rows)
+if crosscheck_rows.empty:
+    empty_state("目前新聞與資金資料不足；請先更新操盤雷達、籌碼快取與市場雷達。")
+else:
+    cross_cols = st.columns(2)
+    priority = {"風險新聞且資金流出": 4, "新聞與資金同步轉強": 3, "新聞熱但資金未跟": 2, "資料不足": 1}
+    cross_display = crosscheck_rows.copy()
+    cross_display["_priority"] = cross_display["capital_status"].map(priority).fillna(0)
+    cross_display = cross_display.sort_values(["_priority", "source_updated_at"], ascending=[False, False]).drop(columns=["_priority"])
+    for index, row in enumerate(cross_display.head(8).to_dict("records"), start=1):
+        status = str(row.get("capital_status", "資料不足"))
+        tone = "tone-warn" if status in {"風險新聞且資金流出", "新聞熱但資金未跟"} else "tone-up" if status == "新聞與資金同步轉強" else "tone-accent"
+        with cross_cols[(index - 1) % 2]:
+            bullet_card(
+                f"#{index} {row.get('topic', '未分類')}",
+                status,
+                {
+                    "新聞狀態": row.get("news_status", "資料不足"),
+                    "資金狀態": row.get("rotation_status", "資料不足"),
+                    "關聯股票": row.get("affected_stocks", "未偵測"),
+                    "下一步": row.get("next_check", "先確認資料。"),
+                },
+                badges=[row.get("news_status", ""), row.get("rotation_status", ""), str(row.get("source_updated_at", ""))[:10]],
+                score=status,
+                tone=tone,
+            )
+
+section_header("新聞 × 資金 × 股價反應", "把重大新聞事件後 1 / 3 / 5 日族群反應列為檢討資料；樣本不足時不硬編結論。")
+backtest_detail = read_theme_backtest()
+if backtest_detail.empty:
+    backtest_detail, _backtest_status = build_theme_backtest(news_events=news_impacts, write_cache=False)
+backtest_summary = summarize_theme_backtest(backtest_detail)
+if backtest_summary.empty:
+    empty_state("目前沒有可用族群回測資料；請先更新新聞雷達、價格快取與市場雷達。")
+else:
+    backtest_cols = st.columns(2)
+    for index, row in enumerate(backtest_summary.head(6).to_dict("records"), start=1):
+        status = str(row.get("status", "資料不足"))
+        avg_3d = float(row.get("avg_3d_pct") or 0) if str(row.get("avg_3d_pct", "")).strip() else 0
+        tone = "tone-up" if avg_3d > 0 else "tone-warn" if avg_3d < 0 else "tone-accent"
+        with backtest_cols[(index - 1) % 2]:
+            bullet_card(
+                f"#{index} {row.get('topic', '未分類')}",
+                f"3日平均 {row.get('avg_3d_pct', '--')}%｜3日勝率 {row.get('win_rate_3d_pct', '--')}%",
+                {
+                    "樣本": f"事件 {row.get('event_count', 0)} 筆、股票 {row.get('stock_count', 0)} 檔",
+                    "1/3/5日": f"{row.get('avg_1d_pct', '--')}% / {row.get('avg_3d_pct', '--')}% / {row.get('avg_5d_pct', '--')}%",
+                    "最近事件": row.get("latest_event", "資料不足"),
+                    "狀態": status,
+                },
+                badges=[status, str(row.get("source_updated_at", ""))[:10]],
+                score=row.get("win_rate_3d_pct", ""),
+                tone=tone,
+            )
+
+section_header("細產業資金輪動雷達", "依外資、投信、自營與三大法人買賣超彙總到產業類股；先看資金流向，再回個股確認買點。")
 if rotation_rows.empty:
     empty_state("目前沒有足夠籌碼或股票主檔資料可判斷資金輪動；請先更新籌碼快取。")
 else:
@@ -438,14 +524,15 @@ else:
         tone = "tone-up" if status in {"法人同步流入", "投信主導", "外資回補"} else "tone-warn" if status == "資金流出" else "tone-accent"
         with rotation_cols[(index - 1) % 2]:
             bullet_card(
-                f"#{index} {row.get('industry', '未分類')}",
+                f"#{index} {row.get('sub_industry') or row.get('industry', '未分類')}",
                 status,
                 {
+                    "大產業 / 題材": f"{row.get('industry', '未分類')} / {row.get('theme_group', '未分類')}",
                     "原因": f"外資 {float(row.get('foreign_net', 0) or 0):,.0f}、投信 {float(row.get('trust_net', 0) or 0):,.0f}、自營 {float(row.get('dealer_net', 0) or 0):,.0f}。",
                     "名單": f"觀察 {row.get('watch_count', 0)} 檔、持股 {row.get('holding_count', 0)} 檔；代表股：{row.get('top_stocks', '資料不足')}",
                     "下一步": row.get("risk_note", "回個股確認買點與停損。"),
                 },
-                badges=[status, f"買超 {row.get('buy_count', 0)} 檔", f"賣超 {row.get('sell_count', 0)} 檔"],
+                badges=[status, row.get("theme_group", "未分類"), f"買超 {row.get('buy_count', 0)} 檔", f"賣超 {row.get('sell_count', 0)} 檔"],
                 score=row.get("rotation_score", ""),
                 tone=tone,
             )
@@ -527,7 +614,7 @@ with st.expander("後台管理：新聞來源、資料限制與原始候選", ex
             api_status.get("status", "未授權"),
             {
                 "目前策略": api_status.get("message", "OpenAPI 未授權，使用公開新聞頁與本機資料。"),
-                "可參考資料": "新聞、個股新聞、資金熱力圖、三大法人、產業鏈、概念鏈、報價",
+                "可參考資料": "新聞、個股新聞、資金流向板塊、三大法人、產業鏈、概念鏈、報價",
                 "安全規則": "未設定正式授權金鑰時不呼叫受權限保護端點，不顯示任何 token。",
             },
             badges=["鉅亨", api_status.get("status", "未授權")],

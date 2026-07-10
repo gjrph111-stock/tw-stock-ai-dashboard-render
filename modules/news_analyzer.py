@@ -52,6 +52,27 @@ EVENT_RADAR_COLUMNS = [
     "updated_at",
 ]
 
+NEWS_IMPACT_COLUMNS = [
+    "event_id",
+    "detected_at",
+    "published",
+    "source_name",
+    "source_type",
+    "title",
+    "summary",
+    "url",
+    "theme_keywords",
+    "risk_keywords",
+    "positive_keywords",
+    "affected_stocks",
+    "affected_stock_ids",
+    "impact_score",
+    "impact_level",
+    "confidence",
+    "next_check",
+    "included_in_report",
+]
+
 EXTRA_THEME_KEYWORDS = [
     "AI",
     "AI PC",
@@ -69,6 +90,16 @@ EXTRA_THEME_KEYWORDS = [
     "記憶體",
     "DRAM",
     "NAND",
+    "NOR Flash",
+    "Flash",
+    "存儲芯片",
+    "存储芯片",
+    "兆易創新",
+    "兆易创新",
+    "GigaDevice",
+    "長鑫",
+    "长鑫",
+    "CXMT",
     "半導體",
     "晶圓代工",
     "封測",
@@ -101,6 +132,15 @@ EXTRA_RISK_KEYWORDS = [
     "罰款",
     "降評",
     "賣壓",
+    "風險提示",
+    "风险提示",
+    "快速回落",
+    "價格回落",
+    "价格回落",
+    "澄清",
+    "公告",
+    "周期波動",
+    "周期波动",
 ]
 
 EXTRA_POSITIVE_KEYWORDS = [
@@ -115,7 +155,25 @@ EXTRA_POSITIVE_KEYWORDS = [
     "利多",
     "買超",
     "復甦",
+    "納入",
+    "漲價",
+    "调涨",
 ]
+
+OFFICIAL_SOURCE_HINTS = ["公告", "交易所", "證交所", "证交所", "SSE", "上交所", "公司", "官方"]
+HIGH_IMPACT_THEME_HINTS = ["記憶體", "DRAM", "NAND", "NOR Flash", "存儲芯片", "存储芯片", "兆易創新", "兆易创新", "GigaDevice", "長鑫", "长鑫", "CXMT"]
+MEMORY_THEME_ALIASES = {"兆易創新", "兆易创新", "GigaDevice", "DRAM", "NAND", "NOR Flash", "存儲芯片", "存储芯片", "長鑫", "长鑫", "CXMT"}
+THEME_AFFECTED_STOCKS = {
+    "記憶體": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "DRAM": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "NAND": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "NOR Flash": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "存儲芯片": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "存储芯片": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "兆易創新": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "兆易创新": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+    "GigaDevice": {"2344": "華邦電", "2408": "南亞科", "2337": "旺宏"},
+}
 
 GENERIC_SHORT_STOCK_NAMES = {
     "世界",
@@ -165,6 +223,10 @@ def event_radar_path():
     return get_data_path("news_event_radar.csv")
 
 
+def news_impact_events_path():
+    return get_data_path("news_impact_events.csv")
+
+
 def analyze_news_items(news_items: pd.DataFrame | None = None) -> pd.DataFrame:
     data = read_news_items() if news_items is None else news_items.copy()
     if data.empty:
@@ -184,7 +246,9 @@ def analyze_news_items(news_items: pd.DataFrame | None = None) -> pd.DataFrame:
         summary = str(item.get("summary", "") or "")
         text = f"{title} {summary}".strip()
         mentions = extract_news_stock_mentions(text, stock_dictionary)
-        themes = extract_keywords(text, theme_candidates)
+        themes = normalize_theme_keywords(extract_keywords(text, theme_candidates), text)
+        risks = extract_keywords(text, sorted(set(RISK_KEYWORDS + EXTRA_RISK_KEYWORDS), key=len, reverse=True))
+        positives = extract_keywords(text, sorted(set(POSITIVE_KEYWORDS + EXTRA_POSITIVE_KEYWORDS), key=len, reverse=True))
         mentioned_stocks = "、".join(f"{row['stock_id']} {row['stock_name']}" for row in mentions)
         mentioned_ids = "、".join(row["stock_id"] for row in mentions)
         if mentioned_ids:
@@ -204,12 +268,22 @@ def analyze_news_items(news_items: pd.DataFrame | None = None) -> pd.DataFrame:
                 "mentioned_stocks": mentioned_stocks or "未偵測",
                 "mentioned_stock_ids": mentioned_ids,
                 "theme_keywords": "、".join(themes) or "未偵測",
-                "risk_keywords": "未評估",
-                "positive_keywords": "未評估",
+                "risk_keywords": "、".join(risks) or "未偵測",
+                "positive_keywords": "、".join(positives) or "未偵測",
                 "analysis_note": note,
             }
         )
     return pd.DataFrame(rows, columns=NEWS_ANALYSIS_COLUMNS)
+
+
+def normalize_theme_keywords(themes: list[str], text: str) -> list[str]:
+    ordered: list[str] = []
+    for item in themes:
+        if item and item not in ordered:
+            ordered.append(item)
+    if any(alias in text for alias in MEMORY_THEME_ALIASES) and "記憶體" not in ordered:
+        ordered.insert(0, "記憶體")
+    return ordered
 
 
 def build_event_radar(news_analysis: pd.DataFrame | None = None) -> pd.DataFrame:
@@ -264,7 +338,13 @@ def build_event_radar(news_analysis: pd.DataFrame | None = None) -> pd.DataFrame
         theme_count = len(item["themes"])
         source_count = len(item["sources"])
         mention_count = int(item["mention_count"])
-        event_score = calculate_event_score(mention_count, source_count, theme_count, positive_count, risk_count)
+        official_count = 1 if any(
+            token.lower() in source_name.lower()
+            for source_name in item["sources"].keys()
+            for token in OFFICIAL_SOURCE_HINTS
+        ) else 0
+        high_impact_count = sum(count for theme, count in item["themes"].items() if theme in HIGH_IMPACT_THEME_HINTS or theme == "記憶體")
+        event_score = calculate_event_score(mention_count, source_count, theme_count, positive_count, risk_count, official_count, high_impact_count)
         if risk_count >= 3:
             status = "⚠️ 風險升高"
         elif event_score >= 28:
@@ -298,9 +378,140 @@ def build_event_radar(news_analysis: pd.DataFrame | None = None) -> pd.DataFrame
     return radar.sort_values(["event_score", "mention_count"], ascending=False).reset_index(drop=True)
 
 
-def calculate_event_score(mention_count: int, source_count: int, theme_count: int, positive_count: int, risk_count: int) -> int:
-    # 新聞目前只保留中性快訊；未讀全文時不做分數、方向或風險扣分。
-    return 0
+def calculate_event_score(
+    mention_count: int,
+    source_count: int,
+    theme_count: int,
+    positive_count: int,
+    risk_count: int,
+    official_count: int = 0,
+    high_impact_count: int = 0,
+) -> int:
+    score = 0
+    score += min(max(mention_count, 0) * 8, 32)
+    score += min(max(source_count, 0) * 10, 30)
+    score += min(max(theme_count, 0) * 6, 24)
+    score += min(max(risk_count, 0) * 12, 36)
+    score += min(max(positive_count, 0) * 4, 12)
+    score += min(max(official_count, 0) * 24, 36)
+    score += min(max(high_impact_count, 0) * 14, 42)
+    return int(min(score, 100))
+
+
+def build_news_impact_events(news_analysis: pd.DataFrame | None = None) -> pd.DataFrame:
+    data = read_news_analysis_results() if news_analysis is None else news_analysis.copy()
+    if data.empty:
+        return pd.DataFrame(columns=NEWS_IMPACT_COLUMNS)
+    rows: list[dict[str, str | int]] = []
+    detected_at = now_text()
+    for _, row in data.fillna("").iterrows():
+        title = str(row.get("title", "") or "")
+        summary = str(row.get("summary", "") or "")
+        text = f"{title} {summary}"
+        themes = [item for item in split_list_cell(row.get("theme_keywords", "")) if item != "未偵測"]
+        risks = [item for item in split_list_cell(row.get("risk_keywords", "")) if item != "未偵測"]
+        positives = [item for item in split_list_cell(row.get("positive_keywords", "")) if item != "未偵測"]
+        stock_map = affected_stock_map(row, themes, text)
+        official_count = 1 if is_official_source(row) else 0
+        high_impact_count = sum(1 for theme in themes if theme in HIGH_IMPACT_THEME_HINTS or theme == "記憶體")
+        mentioned_count = len(split_list_cell(row.get("mentioned_stock_ids", "")))
+        score = calculate_event_score(
+            mention_count=max(mentioned_count, len(stock_map)),
+            source_count=1,
+            theme_count=len(themes),
+            positive_count=len(positives),
+            risk_count=len(risks),
+            official_count=official_count,
+            high_impact_count=high_impact_count,
+        )
+        if score < 45 and not stock_map:
+            continue
+        level = "重大" if score >= 80 else "高" if score >= 65 else "中" if score >= 45 else "低"
+        confidence = "高" if official_count or score >= 75 else "中" if score >= 55 else "低"
+        affected_labels = [f"{stock_id} {name}" for stock_id, name in sorted(stock_map.items())]
+        rows.append(
+            {
+                "event_id": make_impact_event_id(row),
+                "detected_at": detected_at,
+                "published": str(row.get("published", "") or ""),
+                "source_name": str(row.get("source_name", "") or ""),
+                "source_type": "official" if official_count else "news",
+                "title": title,
+                "summary": summary,
+                "url": str(row.get("url", "") or ""),
+                "theme_keywords": "、".join(themes) or "未偵測",
+                "risk_keywords": "、".join(risks) or "未偵測",
+                "positive_keywords": "、".join(positives) or "未偵測",
+                "affected_stocks": "、".join(affected_labels) or str(row.get("mentioned_stocks", "") or "未偵測"),
+                "affected_stock_ids": "、".join(sorted(stock_map.keys())) or str(row.get("mentioned_stock_ids", "") or ""),
+                "impact_score": score,
+                "impact_level": level,
+                "confidence": confidence,
+                "next_check": build_impact_next_check(themes, risks, stock_map),
+                "included_in_report": "YES" if score >= 65 else "WATCH",
+            }
+        )
+    if not rows:
+        return pd.DataFrame(columns=NEWS_IMPACT_COLUMNS)
+    result = pd.DataFrame(rows, columns=NEWS_IMPACT_COLUMNS)
+    result["impact_score"] = pd.to_numeric(result["impact_score"], errors="coerce").fillna(0)
+    result["_dedupe_key"] = result.apply(lambda row: impact_dedupe_key(row), axis=1)
+    result = result.sort_values(["impact_score", "published"], ascending=[False, False]).drop_duplicates("_dedupe_key", keep="first")
+    return result.drop(columns=["_dedupe_key"]).reset_index(drop=True)
+
+
+def impact_dedupe_key(row: pd.Series) -> str:
+    title = normalize_impact_title(str(row.get("title", "") or ""))
+    affected = str(row.get("affected_stock_ids", "") or "")
+    themes = str(row.get("theme_keywords", "") or "")
+    return f"{title}|{affected}|{themes}"
+
+
+def normalize_impact_title(title: str) -> str:
+    title = re.sub(r"\s*20\d{2}[-/]\d{1,2}[-/]\d{1,2}.*$", "", str(title or "")).strip()
+    title = re.sub(r"\s+", " ", title)[:48]
+    for delimiter in ["?", "？", "。", "！", "!"]:
+        if delimiter in title:
+            return title.split(delimiter, 1)[0].strip() + delimiter
+    return title[:28]
+
+
+def affected_stock_map(row: pd.Series, themes: list[str], text: str) -> dict[str, str]:
+    stock_map: dict[str, str] = {}
+    for label in split_list_cell(row.get("mentioned_stocks", "")):
+        parts = label.split(" ", 1)
+        stock_id = parts[0].strip()
+        if stock_id and stock_id != "未偵測":
+            stock_map[stock_id] = parts[1].strip() if len(parts) > 1 else resolve_stock_name(stock_id, stock_id)
+    for theme in themes:
+        for stock_id, name in THEME_AFFECTED_STOCKS.get(theme, {}).items():
+            stock_map.setdefault(stock_id, name)
+    if any(alias in text for alias in MEMORY_THEME_ALIASES):
+        for stock_id, name in THEME_AFFECTED_STOCKS["記憶體"].items():
+            stock_map.setdefault(stock_id, name)
+    return stock_map
+
+
+def is_official_source(row: pd.Series) -> bool:
+    text = f"{row.get('source_name', '')} {row.get('url', '')} {row.get('title', '')}"
+    return any(token.lower() in text.lower() for token in OFFICIAL_SOURCE_HINTS) or "sse.com.cn" in text.lower()
+
+
+def make_impact_event_id(row: pd.Series) -> str:
+    import hashlib
+
+    key = f"{row.get('published', '')}|{row.get('source_name', '')}|{row.get('title', '')}|{row.get('url', '')}"
+    return hashlib.sha1(key.encode("utf-8", errors="ignore")).hexdigest()[:16]
+
+
+def build_impact_next_check(themes: list[str], risks: list[str], stocks: dict[str, str]) -> str:
+    if risks and stocks:
+        return "先檢查相關持股與觀察名單的停損、部位與是否追價；新聞只作風險提醒。"
+    if stocks:
+        return "回個股頁確認技術分、買進區與籌碼，不因新聞直接買進。"
+    if themes:
+        return "列為市場背景，等待個股關聯與量價確認。"
+    return "保留候選，不產生操作動作。"
 
 
 def extract_news_stock_mentions(text: str, stock_dictionary: dict[str, str]) -> list[dict[str, str]]:
@@ -312,6 +523,8 @@ def extract_news_stock_mentions(text: str, stock_dictionary: dict[str, str]) -> 
         if not clean_id or not clean_name:
             continue
         code_match = bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(clean_id)}(?![A-Za-z0-9])", source))
+        if code_match and clean_id.isdigit() and 1900 <= int(clean_id) <= 2099 and clean_name not in source:
+            code_match = False
         name_match = clean_name in source and is_safe_news_stock_name(clean_id, clean_name, code_match)
         if code_match or name_match:
             found[clean_id] = clean_name
@@ -325,6 +538,10 @@ def extract_news_stock_mentions(text: str, stock_dictionary: dict[str, str]) -> 
         "聯電": "2303",
         "南亞科": "2408",
         "華邦電": "2344",
+        "旺宏": "2337",
+        "兆易創新": "2344",
+        "兆易创新": "2344",
+        "GigaDevice": "2344",
         "國巨": "2327",
         "廣達": "2382",
         "緯創": "3231",
@@ -390,6 +607,22 @@ def save_news_event_radar(df: pd.DataFrame, path=None) -> bool:
     return save_csv_safe(data[EVENT_RADAR_COLUMNS], path or event_radar_path())
 
 
+def save_news_impact_events(df: pd.DataFrame, path=None) -> bool:
+    data = df.copy() if df is not None else pd.DataFrame(columns=NEWS_IMPACT_COLUMNS)
+    for column in NEWS_IMPACT_COLUMNS:
+        if column not in data.columns:
+            data[column] = ""
+    return save_csv_safe(data[NEWS_IMPACT_COLUMNS], path or news_impact_events_path())
+
+
+def read_news_impact_events(path=None) -> pd.DataFrame:
+    data = read_csv_safe(path or news_impact_events_path())
+    for column in NEWS_IMPACT_COLUMNS:
+        if column not in data.columns:
+            data[column] = ""
+    return data[NEWS_IMPACT_COLUMNS].fillna("")
+
+
 def read_news_event_radar(path=None) -> pd.DataFrame:
     data = read_csv_safe(path or event_radar_path())
     for column in EVENT_RADAR_COLUMNS:
@@ -407,6 +640,8 @@ def refresh_news_event_pipeline(sources: pd.DataFrame | None = None, limit_per_s
     save_news_analysis_results(analysis)
     radar = build_event_radar(analysis)
     save_news_event_radar(radar)
+    impacts = build_news_impact_events(analysis)
+    save_news_impact_events(impacts)
     return items, analysis, radar
 
 

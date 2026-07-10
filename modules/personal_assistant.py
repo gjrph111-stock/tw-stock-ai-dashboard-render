@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sys
 from datetime import datetime
@@ -14,29 +15,39 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from modules.asset_classifier import classify_asset, is_savings_asset
+from modules.alert_effectiveness import build_alert_effectiveness, format_alert_effectiveness_reply, read_alert_effectiveness, summarize_alert_effectiveness
 from modules.data_health import build_data_health_report
 from modules.data_loader import get_data_path, read_csv_safe
+from modules.data_source_compare import build_data_source_comparison
 from modules.decision_center import build_watchlist_daily_tasks, inspect_watchlist_cache_completeness, read_watchlist_rank_cache
 from modules.financial_metrics import financial_summary_for_stock
+from modules.finmind_client import finmind_status
+from modules.finmind_derivatives import read_derivatives_summary, summarize_derivatives
 from modules.full_market_sync import coverage_summary, read_full_market_coverage, read_full_market_profiles
+from modules.market_radar import build_market_radar_snapshot, read_market_radar_snapshot, summarize_market_radar
+from modules.news_analyzer import read_news_impact_events
+from modules.news_rotation_crosscheck import build_news_rotation_crosscheck
+from modules.schedule_center import build_schedule_center_rows, summarize_schedule_center
+from modules.theme_backtest import build_theme_backtest, format_theme_backtest_reply, read_theme_backtest, summarize_theme_backtest
+from modules.theme_alerts import evaluate_theme_alerts, format_theme_alert_reply
+from modules.today_task_settings import ordered_today_sections, read_today_task_settings
 from modules.portfolio_risk import build_portfolio_risk_report
 from modules.portfolio_ledger import read_trades
 from modules.stock_analyzer import analyze_single_stock, build_operation_suggestion
 from modules.trade_performance import build_trade_period_stats, calculate_trade_win_rate
+from modules.recommendation_weighting import build_recommendation_weight_adjustments
+from modules.watchlist_recommendations import build_daily_recommendation_buckets, format_daily_recommendation_reply
+from modules.watchlist_recommendation_effectiveness import (
+    append_recommendation_history,
+    build_watchlist_recommendation_effectiveness,
+    format_recommendation_effectiveness_reply,
+    read_recommendation_effectiveness,
+    summarize_watchlist_recommendation_effectiveness,
+)
+from modules.watchlist_recommendation_export import export_daily_recommendations, format_recommendation_export_reply
 from modules.watchlist_ranker import rank_watchlist_stock
-try:
-    from stock_bot.watchlist_recommender import build_recommendation_buckets, format_recommendation_lines
-except ModuleNotFoundError:
-    def build_recommendation_buckets(limit: int = 3) -> dict[str, Any]:
-        return {
-            "status": "missing_dependency",
-            "data_date": "資料不足",
-            "buckets": {},
-            "message": "線上版未包含 stock_bot 推薦模組，請以觀察排行快取為主。",
-        }
-
-    def format_recommendation_lines(*args: Any, **kwargs: Any) -> list[str]:
-        return ["系統推薦名單：線上版未包含 stock_bot 推薦模組。"]
+from modules.win_rate_gate import build_win_rate_gate_review
+from modules.win_rate_strategy_simulator import build_win_rate_strategy_simulation, format_win_rate_strategy_simulation_reply
 
 
 @contextlib.contextmanager
@@ -70,6 +81,16 @@ def _fmt_price(value: Any) -> str:
 
 def _fmt_pct(value: Any) -> str:
     return f"{_num(value):.1f}%"
+
+
+def _fmt_optional_pct_value(value: Any) -> str:
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return "--"
+    number = pd.to_numeric(text, errors="coerce")
+    if pd.isna(number):
+        return "--"
+    return f"{float(number):.2f}%"
 
 
 def _safe_text(value: Any, default: str = "資料不足") -> str:
@@ -227,26 +248,7 @@ def _build_watchlist_focus(limit: int = 5) -> list[dict[str, Any]]:
 
 
 def _format_recommendations_with_technical(limit: int = 3) -> list[str]:
-    result = build_recommendation_buckets(limit=limit)
-    if result.get("status") != "ok":
-        return ["系統推薦名單：資料不足，請先執行 refresh 更新本機市場快取。"]
-    lines = [f"系統推薦名單（資料日：{result.get('data_date', '資料不足')}，不是買進建議）："]
-    for title, rows in (result.get("buckets") or {}).items():
-        lines.append(f"{title}：")
-        if not rows:
-            lines.append("• 資料不足，暫無符合條件的電子半導體候選。")
-            continue
-        for row in rows[:limit]:
-            result_row = analyze_single_stock(row.get("code", ""), row.get("name", ""), pd.DataFrame(), period="3mo")
-            if "error" in result_row:
-                tech = "技術確認：資料不足"
-            else:
-                tech = f"技術分 {result_row.get('technical_score')}｜總分 {result_row.get('total_score')}｜{result_row.get('action_gate')}"
-            lines.append(
-                f"• {row.get('code')} {row.get('name')}：收盤 {_fmt_price(row.get('close'))}，"
-                f"{tech}，理由：{row.get('reason', '資料不足')}。"
-            )
-    return lines
+    return format_daily_recommendation_reply(build_daily_recommendation_buckets(limit=limit), limit=limit).splitlines()
 
 
 def _build_trade_discipline() -> dict[str, Any]:
@@ -418,6 +420,372 @@ def _build_market_candidates(limit: int = 8) -> list[dict[str, Any]]:
     return rows
 
 
+def _build_market_radar_summary() -> dict[str, Any]:
+    data = read_market_radar_snapshot()
+    if data.empty:
+        data, _ = build_market_radar_snapshot(write_cache=False)
+    summary = summarize_market_radar(data)
+    return {
+        "status": "ok" if not data.empty else "資料不足",
+        "row_count": int(len(data)),
+        "updated_at": summary.get("updated_at", ""),
+        "top_industry": summary.get("top_industry", "資料不足"),
+        "weak_industry": summary.get("weak_industry", "資料不足"),
+        "industry_rows": summary.get("industry_rows", [])[:8],
+        "theme_rows": summary.get("theme_rows", [])[:8],
+        "volume_leaders": summary.get("volume_leaders", [])[:8],
+        "extreme_rows": summary.get("extreme_rows", [])[:10],
+    }
+
+
+def _build_news_impact_summary(limit: int = 5) -> dict[str, Any]:
+    data = read_news_impact_events()
+    if data.empty:
+        return {"status": "資料不足", "row_count": 0, "rows": [], "latest_published": "", "top_title": "尚無重大新聞"}
+    work = data.copy().fillna("")
+    work["impact_score"] = pd.to_numeric(work["impact_score"], errors="coerce").fillna(0)
+    work = work.sort_values(["impact_score", "published"], ascending=[False, False])
+    rows = work.head(limit).to_dict("records")
+    return {
+        "status": "ok",
+        "row_count": int(len(work)),
+        "rows": rows,
+        "latest_published": str(work.iloc[0].get("published", "") or ""),
+        "top_title": str(work.iloc[0].get("title", "") or "重大新聞"),
+    }
+
+
+def _format_news_impact_lines(summary: dict[str, Any]) -> list[str]:
+    if not summary or int(summary.get("row_count", 0) or 0) == 0:
+        return ["重大新聞：目前沒有命中事件；若需更新，請到操盤雷達重抓新聞。"]
+    lines = [f"重大新聞：{summary.get('row_count', 0)} 筆｜最新 {summary.get('latest_published', '資料不足')}"]
+    for row in (summary.get("rows") or [])[:3]:
+        lines.append(
+            f"- {row.get('impact_level', '事件')}｜{row.get('title', '未命名')}｜"
+            f"主題 {row.get('theme_keywords', '未偵測')}｜影響 {row.get('affected_stocks', '未偵測')}｜{row.get('next_check', '')}"
+        )
+    return lines
+
+
+def _build_news_rotation_summary(limit: int = 3) -> dict[str, Any]:
+    data = build_news_rotation_crosscheck()
+    if data.empty:
+        return {"status": "資料不足", "row_count": 0, "rows": []}
+    priority = {"風險新聞且資金流出": 4, "新聞與資金同步轉強": 3, "新聞熱但資金未跟": 2, "資料不足": 1}
+    work = data.copy().fillna("")
+    work["priority"] = work["capital_status"].map(priority).fillna(0)
+    work = work.sort_values(["priority", "source_updated_at"], ascending=[False, False])
+    return {"status": "ok", "row_count": int(len(work)), "rows": work.head(limit).drop(columns=["priority"], errors="ignore").to_dict("records")}
+
+
+def _format_news_rotation_lines(summary: dict[str, Any]) -> list[str]:
+    if not summary or int(summary.get("row_count", 0) or 0) == 0:
+        return ["新聞 × 資金：目前資料不足，請先更新新聞雷達與市場雷達。"]
+    lines = ["新聞 × 資金交叉驗證："]
+    for row in (summary.get("rows") or [])[:3]:
+        lines.append(
+            f"- {row.get('topic', '未分類')}：{row.get('capital_status', '資料不足')}｜"
+            f"{row.get('rotation_status', '資料不足')}｜{row.get('next_check', '')}"
+        )
+    return lines
+
+
+def _build_theme_backtest_summary(limit: int = 3) -> dict[str, Any]:
+    data = read_theme_backtest()
+    if data.empty:
+        data, _ = build_theme_backtest(write_cache=False)
+    summary = summarize_theme_backtest(data)
+    if summary.empty:
+        return {"status": "資料不足", "row_count": 0, "rows": []}
+    work = summary.copy().fillna("")
+    work["_event_count"] = pd.to_numeric(work.get("event_count", 0), errors="coerce").fillna(0)
+    work = work.sort_values(["latest_event", "_event_count"], ascending=[False, False])
+    return {"status": "ok", "row_count": int(len(work)), "rows": work.head(limit).drop(columns=["_event_count"], errors="ignore").to_dict("records")}
+
+
+def _build_alert_effectiveness_summary() -> dict[str, Any]:
+    detail = read_alert_effectiveness()
+    if detail.empty:
+        return {"status": "尚未建立", "top_alert_type": "資料不足", "win_rate_3d_pct": "", "signal_quality": "資料不足"}
+    summary = summarize_alert_effectiveness(detail)
+    if summary.empty:
+        return {"status": "資料不足", "top_alert_type": "資料不足", "win_rate_3d_pct": "", "signal_quality": "資料不足"}
+    row = summary.iloc[0].to_dict()
+    return {
+        "status": "ok",
+        "top_alert_type": row.get("alert_type", "資料不足"),
+        "win_rate_3d_pct": row.get("win_rate_3d_pct", ""),
+        "signal_quality": row.get("signal_quality", "資料不足"),
+        "evaluated_count": row.get("evaluated_count", 0),
+        "event_count": row.get("event_count", 0),
+    }
+
+
+def _build_recommendation_effectiveness_summary() -> dict[str, Any]:
+    detail = read_recommendation_effectiveness()
+    if detail.empty:
+        return {"status": "尚未建立", "top_group": "資料不足", "win_rate_3d_pct": "", "signal_quality": "資料不足"}
+    summary = summarize_watchlist_recommendation_effectiveness(detail)
+    if summary.empty:
+        return {"status": "資料不足", "top_group": "資料不足", "win_rate_3d_pct": "", "signal_quality": "資料不足"}
+    row = summary.iloc[0].to_dict()
+    return {
+        "status": "ok",
+        "top_group": f"{row.get('price_bucket', '未分類')} / {row.get('recommendation_type', '未分類')}",
+        "win_rate_3d_pct": row.get("win_rate_3d_pct", ""),
+        "signal_quality": row.get("signal_quality", "資料不足"),
+        "evaluated_count": row.get("evaluated_count", 0),
+        "event_count": row.get("event_count", 0),
+    }
+
+
+def _format_theme_backtest_lines(summary: dict[str, Any]) -> list[str]:
+    if not summary or int(summary.get("row_count", 0) or 0) == 0:
+        return ["族群回測：資料不足，請先更新新聞雷達與價格快取。"]
+    lines = ["族群回測："]
+    for row in (summary.get("rows") or [])[:3]:
+        lines.append(
+            f"- {row.get('topic', '未分類')}：事件 {row.get('event_count', 0)} 筆｜"
+            f"1/3/5日 {_fmt_optional_pct_value(row.get('avg_1d_pct'))} / {_fmt_optional_pct_value(row.get('avg_3d_pct'))} / {_fmt_optional_pct_value(row.get('avg_5d_pct'))}｜"
+            f"3日勝率 {_fmt_optional_pct_value(row.get('win_rate_3d_pct'))}｜{row.get('status', '資料不足')}"
+        )
+    return lines
+
+
+def _build_market_trend_summary_fast() -> dict[str, Any]:
+    path = get_data_path("realtime_market_snapshot.json")
+    if not path.exists():
+        return {"market_status": "資料不足", "chase_advice": "尚未建立市場快照。"}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"market_status": "資料不足", "chase_advice": "市場快照讀取失敗。"}
+    items = payload.get("items") or []
+    index_items = [item for item in items if str(item.get("name", "")) in {"加權指數", "櫃買指數"}]
+    changes = [float(item.get("change_pct", 0) or 0) for item in index_items if item.get("change_pct") not in {None, ""}]
+    if len(changes) < 2:
+        status = "資料不足"
+        advice = "大盤快照缺少加權或櫃買漲跌幅。"
+    elif all(change >= 0 for change in changes[:2]):
+        status = "正常觀察"
+        advice = "指數快照未同步轉弱，仍避免追高。"
+    elif all(change < 0 for change in changes[:2]):
+        status = "風控優先"
+        advice = "加權與櫃買同步偏弱，降低追價。"
+    else:
+        status = "保守觀察"
+        advice = "加權與櫃買不同步，個股需等量價確認。"
+    lookup = {str(item.get("name", "")): item for item in items}
+    sox_change = _num((lookup.get("費城半導體") or {}).get("change_pct"), default=float("nan"))
+    nasdaq_change = _num((lookup.get("那斯達克") or {}).get("change_pct"), default=float("nan"))
+    available_us = [value for value in [sox_change, nasdaq_change] if not pd.isna(value)]
+    if not available_us:
+        us_status = "美股科技資料不足"
+        us_detail = "費半 --｜那斯達克 --"
+    else:
+        avg_us = sum(available_us) / len(available_us)
+        if avg_us > 0.4:
+            us_status = "美股半導體偏強"
+        elif avg_us < -0.4:
+            us_status = "美股半導體偏弱"
+        else:
+            us_status = "美股科技震盪"
+        sox_text = "--" if pd.isna(sox_change) else f"{sox_change:+.2f}%"
+        nasdaq_text = "--" if pd.isna(nasdaq_change) else f"{nasdaq_change:+.2f}%"
+        us_detail = f"費半 {sox_text}｜那斯達克 {nasdaq_text}"
+    return {
+        "market_status": status,
+        "chase_advice": advice,
+        "updated_at": payload.get("updated_at", ""),
+        "us_tech_status": us_status,
+        "us_tech_detail": us_detail,
+    }
+
+
+def _build_derivatives_summary_fast() -> dict[str, Any]:
+    return summarize_derivatives(read_derivatives_summary())
+
+
+def _semiconductor_change(market_radar: dict[str, Any]) -> float | None:
+    for row in market_radar.get("industry_rows", []) or []:
+        if "半導體" in str(row.get("industry", "")):
+            number = pd.to_numeric(row.get("weighted_change"), errors="coerce")
+            if not pd.isna(number):
+                return float(number)
+    if "半導體" in str(market_radar.get("top_industry", "")):
+        return 1.0
+    if "半導體" in str(market_radar.get("weak_industry", "")):
+        return -1.0
+    return None
+
+
+def _format_semiconductor_divergence(market_trend: dict[str, Any], market_radar: dict[str, Any]) -> str:
+    us_status = str(market_trend.get("us_tech_status", ""))
+    tw_change = _semiconductor_change(market_radar)
+    if tw_change is None:
+        return "台股 vs 美股半導體：台股半導體熱度資料不足。"
+    if "偏強" in us_status and tw_change < 0:
+        return "台股 vs 美股半導體：外強內弱，先觀察不追價。"
+    if "偏弱" in us_status and tw_change > 0:
+        return "台股 vs 美股半導體：外弱內強，留意隔日補跌風險。"
+    if "偏強" in us_status and tw_change >= 0:
+        return "台股 vs 美股半導體：內外同步偏強，仍需避免追高。"
+    if "偏弱" in us_status and tw_change <= 0:
+        return "台股 vs 美股半導體：內外同步偏弱，風控優先。"
+    return "台股 vs 美股半導體：訊號分歧不明，先看個股量價。"
+
+
+def _format_market_background_lines(market_trend: dict[str, Any], market_radar: dict[str, Any], derivatives: dict[str, Any]) -> list[str]:
+    lines = [
+        f"大盤：{market_trend.get('market_status', '資料不足')}｜{market_trend.get('chase_advice', '資料不足')}",
+        f"市場雷達：最強 {market_radar.get('top_industry', '資料不足')}｜最弱 {market_radar.get('weak_industry', '資料不足')}",
+    ]
+    theme_rows = market_radar.get("theme_rows") or []
+    if theme_rows:
+        parts = []
+        for row in theme_rows[:3]:
+            name = str(row.get("sub_industry") or row.get("theme_group") or "未分類")
+            change = pd.to_numeric(row.get("weighted_change", 0), errors="coerce")
+            change_text = "資料不足" if pd.isna(change) else f"{float(change):+.2f}%"
+            parts.append(f"{name} {change_text}")
+        if parts:
+            lines.append(f"細產業輪動：{'｜'.join(parts)}")
+    if market_trend.get("us_tech_status") or market_trend.get("us_tech_detail"):
+        lines.append(
+            f"美股：{market_trend.get('us_tech_status', '美股科技資料不足')}｜"
+            f"{market_trend.get('us_tech_detail', '費半 --｜那斯達克 --')}"
+        )
+        lines.append(_format_semiconductor_divergence(market_trend, market_radar))
+    if not derivatives or derivatives.get("status") == "資料不足" or not derivatives.get("latest_date"):
+        lines.append("期權：資料不足｜VIX --｜法人淨額 --")
+        return lines
+    vix = (derivatives.get("vix") or {}).get("vix", 0)
+    institutional_net = (derivatives.get("institutional") or {}).get("net", 0)
+    latest_date = derivatives.get("latest_date") or "資料不足"
+    lines.append(f"期權：{latest_date}｜VIX {float(vix or 0):.2f}｜法人淨額 {_fmt_money(institutional_net)}")
+    return lines
+
+
+def _format_finmind_reply(status: dict[str, Any] | None = None, comparison: dict[str, Any] | None = None) -> str:
+    status = status or finmind_status(check_usage=False)
+    comparison = comparison or build_data_source_comparison()
+    token_text = "已設定" if status.get("token_configured") else "未設定"
+    lines = [
+        "【FinMind 資料源狀態】",
+        f"Token：{token_text}",
+        f"狀態：{status.get('status', '資料不足')}",
+        f"說明：{status.get('message', '資料不足')}",
+        "可用用途：價格備援、PER/PBR、月營收、籌碼、期貨/選擇權/VIX。",
+        "已移除：不可用的 sponsor-only 即時快照，不再作為主流程。",
+        "資料來源比較：",
+    ]
+    for row in (comparison.get("rows") or [])[:4]:
+        lines.append(f"- {row.get('source')}：{row.get('status')}｜最新 {row.get('latest_date')}｜{row.get('detail')}")
+    lines.append("提醒：此狀態不輸出 token、API key 或私人帳務資訊。")
+    return "\n".join(lines)
+
+
+def _format_priority_action_lines(context: dict[str, Any], *, limit: int = 5) -> list[str]:
+    lines = ["持股風控："]
+    rows = context.get("priority_actions", [])[:limit]
+    if not rows:
+        return lines + ["- 目前沒有需要優先處理的持股風控。"]
+    for item in rows:
+        lines.append(f"- {item.get('title')}：{item.get('status')}｜{item.get('next_step')}")
+    return lines
+
+
+def _format_watchlist_focus_lines(context: dict[str, Any], *, limit: int = 5) -> list[str]:
+    lines = ["觀察名單："]
+    rows = context.get("watchlist_focus", [])[:limit]
+    if not rows:
+        return lines + ["- 尚無觀察候選，請到觀察名單補齊資料。"]
+    for row in rows:
+        lines.append(f"- {row.get('stock_id')} {row.get('stock_name')}：{row.get('status')}｜買進區 {row.get('buy_zone', '資料不足')}｜不能買：{row.get('missing', '資料不足')}")
+    return lines
+
+
+def _format_dont_do_lines(context: dict[str, Any], *, limit: int = 5) -> list[str]:
+    lines = ["今日不要做："]
+    rows = context.get("dont_do", [])[:limit]
+    if not rows:
+        return lines + ["- 不因短線波動增加交易，照既有條件執行。"]
+    return lines + [f"- {item}" for item in rows]
+
+
+def _format_data_health_task_lines(context: dict[str, Any]) -> list[str]:
+    data_health = context.get("data_health", {}) or {}
+    summary = context.get("summary", {}) or {}
+    market_coverage = context.get("market_coverage", {}) or {}
+    return [
+        "資料健康：",
+        f"- 狀態：{data_health.get('status') or summary.get('data_health', '資料不足')}｜檢查 {str(data_health.get('checked_at') or summary.get('generated_at') or '')[:16]}",
+        f"- 全市場補齊：{market_coverage.get('status') or summary.get('market_coverage_status', '資料不足')}｜完成率 {market_coverage.get('complete_pct', summary.get('market_complete_pct', 0))}%",
+    ]
+
+
+def _format_trade_discipline_task_lines(context: dict[str, Any]) -> list[str]:
+    trade = context.get("trade_discipline", {}) or {}
+    summary = context.get("summary", {}) or {}
+    lines = ["交易紀律：", f"- 狀態：{trade.get('status') or summary.get('trade_status', '資料不足')}"]
+    for warning in (trade.get("warnings") or [])[:3]:
+        lines.append(f"- {warning}")
+    alert_summary = context.get("alert_effectiveness_summary", {}) or {}
+    if alert_summary.get("status") == "ok":
+        win_rate = pd.to_numeric(alert_summary.get("win_rate_3d_pct"), errors="coerce")
+        win_text = "--" if pd.isna(win_rate) else f"{float(win_rate):.1f}%"
+        lines.append(
+            f"- 提醒成效：{alert_summary.get('top_alert_type', '資料不足')}｜"
+            f"3日命中率 {win_text}｜{alert_summary.get('signal_quality', '資料不足')}"
+        )
+    elif alert_summary:
+        lines.append(f"- 提醒成效：{alert_summary.get('status', '資料不足')}，可到持股管理後台重建。")
+    recommendation_summary = context.get("recommendation_effectiveness_summary", {}) or {}
+    if recommendation_summary.get("status") == "ok":
+        win_rate = pd.to_numeric(recommendation_summary.get("win_rate_3d_pct"), errors="coerce")
+        win_text = "--" if pd.isna(win_rate) else f"{float(win_rate):.1f}%"
+        lines.append(
+            f"- 推薦成效：{recommendation_summary.get('top_group', '資料不足')}｜"
+            f"3日命中率 {win_text}｜{recommendation_summary.get('signal_quality', '資料不足')}"
+        )
+    elif recommendation_summary:
+        lines.append(f"- 推薦成效：{recommendation_summary.get('status', '資料不足')}，可到觀察名單重建。")
+    return lines
+
+
+def _build_today_task_sections(context: dict[str, Any]) -> dict[str, list[str]]:
+    news_lines = []
+    news_lines.extend(_format_news_impact_lines(context.get("news_impact_summary", {})))
+    news_lines.extend(_format_news_rotation_lines(context.get("news_rotation_summary", {})))
+    return {
+        "持股風控": _format_priority_action_lines(context),
+        "重大新聞": news_lines,
+        "市場背景": ["市場背景：", *_format_market_background_lines(context.get("market_trend_summary", {}), context.get("market_radar_summary", {}), context.get("derivatives_summary", {}))],
+        "族群回測": _format_theme_backtest_lines(context.get("theme_backtest_summary", {})),
+        "觀察名單": _format_watchlist_focus_lines(context),
+        "資料健康": _format_data_health_task_lines(context),
+        "交易紀律": _format_trade_discipline_task_lines(context),
+        "今日不要做": _format_dont_do_lines(context),
+    }
+
+
+def _format_today_reply(context: dict[str, Any]) -> str:
+    summary = context.get("summary", {})
+    settings = read_today_task_settings()
+    lines = [
+        "【今日看盤任務】",
+        f"資料時間：{summary.get('generated_at', '資料不足')}",
+        summary.get("headline", "今日摘要資料不足"),
+        *_format_schedule_lines(context.get("schedule_summary", {})),
+        f"排序：{settings.get('preset', '持股優先')}",
+        "",
+    ]
+    lines.extend(ordered_today_sections(_build_today_task_sections(context), settings))
+    lines.append("")
+    lines.append("提醒：以上是研究輔助，不構成投資建議。")
+    return "\n".join(lines)
+
+
 def _format_coverage_lines(summary: dict[str, Any]) -> list[str]:
     return [
         "【全市場資料覆蓋率】",
@@ -427,6 +795,23 @@ def _format_coverage_lines(summary: dict[str, Any]) -> list[str]:
         f"月營收：{summary.get('revenue_count', 0)}（{summary.get('revenue_pct', 0)}%）｜籌碼：{summary.get('chip_count', 0)}（{summary.get('chip_pct', 0)}%）",
         f"個股摘要：{summary.get('profile_count', 0)}（{summary.get('profile_pct', 0)}%）｜錯誤列：{summary.get('error_count', 0)}",
         f"最後補齊時間：{summary.get('latest_updated_at') or '尚未建立'}",
+    ]
+
+
+def _build_schedule_summary() -> dict[str, Any]:
+    try:
+        rows = build_schedule_center_rows()
+        summary = summarize_schedule_center(rows)
+    except Exception:
+        return {"status": "資料不足", "registered": 0, "total": 0, "missing": 0}
+    return summary
+
+
+def _format_schedule_lines(summary: dict[str, Any]) -> list[str]:
+    return [
+        f"排程中心：{summary.get('status', '資料不足')}｜"
+        f"已註冊 {summary.get('registered', 0)}/{summary.get('total', 0)}｜"
+        f"缺 {summary.get('missing', 0)}"
     ]
 
 
@@ -466,12 +851,21 @@ def _build_fast_assistant_context() -> dict[str, Any]:
         "watchlist_tasks": [],
         "watchlist_completeness": {"status": "快取摘要"},
         "stale_candidates": _build_stale_candidates(),
-        "recommendation_lines": ["系統推薦名單：首頁快取模式不即時計算推薦，請用 /watch 或完整報告。"],
+        "recommendation_lines": _format_recommendations_with_technical(limit=3),
         "portfolio_risk_rows": portfolio_risk.get("rows", []),
         "trade_discipline": {"status": "快取摘要", "warnings": []},
         "data_health": data_health,
         "market_coverage": market_coverage,
         "market_candidates": _build_market_candidates(limit=8),
+        "market_radar_summary": _build_market_radar_summary(),
+        "market_trend_summary": _build_market_trend_summary_fast(),
+        "derivatives_summary": _build_derivatives_summary_fast(),
+        "news_impact_summary": _build_news_impact_summary(),
+        "news_rotation_summary": _build_news_rotation_summary(),
+        "theme_backtest_summary": _build_theme_backtest_summary(),
+        "alert_effectiveness_summary": _build_alert_effectiveness_summary(),
+        "recommendation_effectiveness_summary": _build_recommendation_effectiveness_summary(),
+        "schedule_summary": _build_schedule_summary(),
         "dont_do": home.get("dont_do", []),
         "telegram_short_text": "",
     }
@@ -529,6 +923,15 @@ def build_assistant_context(fast: bool = False) -> dict[str, Any]:
         "data_health": data_health,
         "market_coverage": market_coverage,
         "market_candidates": _build_market_candidates(limit=8),
+        "market_radar_summary": _build_market_radar_summary(),
+        "market_trend_summary": _build_market_trend_summary_fast(),
+        "derivatives_summary": _build_derivatives_summary_fast(),
+        "news_impact_summary": _build_news_impact_summary(),
+        "news_rotation_summary": _build_news_rotation_summary(),
+        "theme_backtest_summary": _build_theme_backtest_summary(),
+        "alert_effectiveness_summary": _build_alert_effectiveness_summary(),
+        "recommendation_effectiveness_summary": _build_recommendation_effectiveness_summary(),
+        "schedule_summary": _build_schedule_summary(),
         "dont_do": dont_do,
         "telegram_short_text": "",
     }
@@ -536,25 +939,18 @@ def build_assistant_context(fast: bool = False) -> dict[str, Any]:
 
 def _lines_for_daily(context: dict[str, Any]) -> list[str]:
     summary = context.get("summary", {})
+    settings = read_today_task_settings()
     lines = [
         "【今日投資助理摘要】",
         summary.get("headline", "資料不足"),
         f"持股來源：{summary.get('portfolio_source', '資料不足')}｜同步 {str(summary.get('portfolio_synced_at', '') or '時間不明')[:16]}｜儲蓄資產排除 {summary.get('savings_count', 0)} 檔",
         f"全市場補齊：{summary.get('market_coverage_status', '資料不足')}｜完成率 {summary.get('market_complete_pct', 0)}%",
+        *_format_schedule_lines(context.get("schedule_summary", {})),
         f"策略狀態：{summary.get('status', '資料不足')}｜交易紀律：{summary.get('trade_status', '資料不足')}",
+        f"任務排序：{settings.get('preset', '持股優先')}",
         "",
-        "今日優先處理：",
     ]
-    for item in context.get("priority_actions", [])[:4]:
-        lines.append(f"- {item.get('title')}：{item.get('status')}，{item.get('next_step')}")
-    lines.append("")
-    lines.append("明日觀察名單：")
-    for item in context.get("watchlist_focus", [])[:5]:
-        lines.append(f"- {item.get('stock_id')} {item.get('stock_name')}：{item.get('status')}｜買進區 {item.get('buy_zone', '資料不足')}｜R/R {item.get('risk_reward', '--')}｜不能買：{item.get('missing')}")
-    lines.append("")
-    lines.append("今日不要做：")
-    for item in context.get("dont_do", [])[:4]:
-        lines.append(f"- {item}")
+    lines.extend(ordered_today_sections(_build_today_task_sections(context), settings))
     return lines
 
 
@@ -567,6 +963,48 @@ def generate_assistant_brief(mode: str = "daily", fast: bool = False) -> dict[st
 
 def generate_telegram_reply(command: str, fast: bool = False) -> str:
     clean = str(command or "").strip().lower().lstrip("/")
+    if clean == "finmind":
+        return _format_finmind_reply()
+    if clean == "alerts":
+        rows = evaluate_theme_alerts(write_history=False)
+        return format_theme_alert_reply(rows)
+    if clean == "recommend":
+        payload = build_daily_recommendation_buckets(limit=3)
+        if payload.get("status") == "ok":
+            append_recommendation_history(payload)
+        return format_daily_recommendation_reply(payload, limit=3)
+    if clean == "recommendexport":
+        payload = build_daily_recommendation_buckets(limit=3)
+        result = export_daily_recommendations(payload=payload)
+        return format_recommendation_export_reply(result)
+    if clean == "winsim":
+        payload = build_daily_recommendation_buckets(limit=3)
+        rows: list[dict[str, Any]] = []
+        for bucket, groups in (payload.get("buckets") or {}).items():
+            for title, key in [("AI分數最高", "top_ai"), ("進入買入區", "reached_buy")]:
+                for item in groups.get(key, []):
+                    rows.append({"price_bucket": bucket, "recommendation_type": title, **item})
+        simulation = build_win_rate_strategy_simulation(pd.DataFrame(rows), write_cache=True)
+        return format_win_rate_strategy_simulation_reply(simulation)
+    if clean == "recommendreview":
+        detail, _ = build_watchlist_recommendation_effectiveness(write_cache=False)
+        weights = build_recommendation_weight_adjustments(effectiveness=detail, write_cache=True)
+        gate_review = build_win_rate_gate_review(effectiveness=detail, write_cache=True)
+        gate_counts = gate_review.get("gate_status", pd.Series(dtype=str)).astype(str).replace("", "資料不足").value_counts() if isinstance(gate_review, pd.DataFrame) and not gate_review.empty else pd.Series(dtype=int)
+        gate_text = "｜".join(f"{status} {count}" for status, count in gate_counts.items()) if not gate_counts.empty else "資料不足"
+        return "\n".join(
+            [
+                format_recommendation_effectiveness_reply(detail),
+                "",
+                f"推薦調權：{weights.get('message', '資料不足')}｜條件數 {len(weights.get('adjustments', {}))}",
+                f"勝率守門檢討：{gate_text}",
+            ]
+        )
+    if clean == "alertreview":
+        detail, _ = build_alert_effectiveness(write_cache=False)
+        return format_alert_effectiveness_reply(summarize_alert_effectiveness(detail))
+    if clean == "backtest":
+        return format_theme_backtest_reply()
     if clean.startswith("stock "):
         query = clean.split(" ", 1)[1].strip()
         if not query:
@@ -652,6 +1090,41 @@ def generate_telegram_reply(command: str, fast: bool = False) -> str:
         return "\n".join(lines)
     if clean == "coverage":
         return "\n".join(_format_coverage_lines(context.get("market_coverage", {})))
+    if clean == "news":
+        lines = ["【重大新聞雷達】"]
+        lines.extend(_format_news_impact_lines(context.get("news_impact_summary", {})))
+        lines.extend(_format_news_rotation_lines(context.get("news_rotation_summary", {})))
+        lines.extend(_format_theme_backtest_lines(context.get("theme_backtest_summary", {})))
+        lines.append("提醒：重大新聞只代表需要確認，不是買賣指令。")
+        return "\n".join(lines)
+    if clean in {"radar", "heatmap"}:
+        market_radar = context.get("market_radar_summary", {}) or {}
+        lines = [
+            "【市場雷達】",
+            f"資料時間：{market_radar.get('updated_at') or market_radar.get('last_updated') or '資料不足'}",
+            f"涵蓋檔數：{market_radar.get('row_count', 0)}｜最強產業：{market_radar.get('top_industry', '資料不足')}｜最弱產業：{market_radar.get('weak_industry', '資料不足')}",
+        ]
+        lines.extend(_format_market_background_lines(context.get("market_trend_summary", {}), market_radar, context.get("derivatives_summary", {})))
+        lines.extend(_format_news_impact_lines(context.get("news_impact_summary", {})))
+        lines.extend(_format_news_rotation_lines(context.get("news_rotation_summary", {})))
+        lines.extend(_format_theme_backtest_lines(context.get("theme_backtest_summary", {})))
+        industry_rows = market_radar.get("industry_rows", []) or []
+        if industry_rows:
+            lines.append("產業強弱前段：")
+            for row in industry_rows[:5]:
+                lines.append(f"- {row.get('industry')}：平均漲跌 {float(row.get('weighted_change', 0) or 0):+.2f}%｜成交 {_fmt_money(row.get('amount'))}")
+        volume_rows = market_radar.get("volume_leaders", []) or []
+        if volume_rows:
+            lines.append("放量個股：")
+            for row in volume_rows[:5]:
+                lines.append(
+                    f"- {row.get('stock_id')} {row.get('stock_name')}："
+                    f"{float(row.get('change_pct', 0) or 0):+.2f}%｜量比 {float(row.get('volume_ratio', 0) or 0):.2f}｜{row.get('industry', '未分類')}"
+                )
+        if not industry_rows and not volume_rows:
+            lines.append("尚未建立市場雷達快取，請到 Streamlit 的市場雷達頁更新。")
+        lines.append("提醒：市場雷達是市場研究輔助，不構成投資建議。")
+        return "\n".join(lines)
     if clean == "syncstatus":
         summary = context.get("market_coverage", {})
         coverage = read_full_market_coverage()
@@ -677,6 +1150,12 @@ def generate_telegram_reply(command: str, fast: bool = False) -> str:
     if clean == "market":
         rows = context.get("market_candidates", [])
         lines = ["【全市場候選摘要】", f"資料時間：{context.get('summary', {}).get('generated_at', '資料不足')}"]
+        market_radar = context.get("market_radar_summary", {}) or {}
+        if market_radar:
+            lines.extend(_format_market_background_lines(context.get("market_trend_summary", {}), market_radar, context.get("derivatives_summary", {})))
+        lines.extend(_format_news_impact_lines(context.get("news_impact_summary", {})))
+        lines.extend(_format_news_rotation_lines(context.get("news_rotation_summary", {})))
+        lines.extend(_format_theme_backtest_lines(context.get("theme_backtest_summary", {})))
         if not rows:
             lines.append("尚無全市場個股摘要，請先執行 scripts\\full_market_backfill.py。")
         else:
@@ -688,6 +1167,8 @@ def generate_telegram_reply(command: str, fast: bool = False) -> str:
                 )
         lines.append("提醒：以上是全市場研究排序，不是買進建議。")
         return "\n".join(lines)
+    if clean in {"today"}:
+        return _format_today_reply(context)
     if clean in {"status", "daily", ""}:
         return context["telegram_short_text"]
     if clean == "risk":
@@ -749,4 +1230,4 @@ def generate_telegram_reply(command: str, fast: bool = False) -> str:
         for item in trade.get("warnings", [])[:5]:
             lines.append(f"- {item}")
         return "\n".join(lines)
-    return "支援指令：/status、/todo、/risk、/watch、/coverage、/syncstatus、/market、/buyzone 3189、/why 3189、/cleanup、/stock 2330、/discipline。"
+    return "支援指令：/status、/today、/todo、/risk、/watch、/recommend、/winsim、/recommendexport、/recommendreview、/news、/alerts、/alertreview、/backtest、/coverage、/syncstatus、/market、/radar、/heatmap、/finmind、/buyzone 3189、/why 3189、/cleanup、/stock 2330、/discipline。"

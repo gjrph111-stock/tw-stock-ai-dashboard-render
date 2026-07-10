@@ -19,7 +19,17 @@ TASK_NAMES = [
     "CodexStockAfterTelegram",
     "CodexStockIntradayMonitor",
 ]
-PUSH_LOG_COLUMNS = ["created_at", "command", "delivery", "status", "summary", "message_count"]
+PUSH_LOG_COLUMNS = [
+    "created_at",
+    "command",
+    "delivery",
+    "status",
+    "summary",
+    "message_count",
+    "sent_count",
+    "skipped_section_count",
+    "duplicate_group_count",
+]
 
 
 def _safe_output(text: Any) -> str:
@@ -99,10 +109,19 @@ def read_telegram_push_log() -> list[dict[str, Any]]:
     data = read_csv_safe(telegram_push_log_path())
     for column in PUSH_LOG_COLUMNS:
         if column not in data.columns:
-            data[column] = ""
+            data[column] = "0" if column in {"sent_count", "skipped_section_count", "duplicate_group_count"} else ""
     if data.empty:
         return []
     return data[PUSH_LOG_COLUMNS].fillna("").sort_values("created_at", ascending=False).head(12).to_dict("records")
+
+
+def read_telegram_push_daily_stats(days: int = 7) -> list[dict[str, Any]]:
+    try:
+        from stock_bot.push_log import summarize_push_log_by_day
+
+        return summarize_push_log_by_day(days=days)
+    except Exception:
+        return []
 
 
 def run_existing_telegram_command(command: str, timeout: int = 240, send: bool = True) -> dict[str, Any]:
@@ -141,7 +160,7 @@ def run_existing_telegram_command(command: str, timeout: int = 240, send: bool =
 
 def run_personal_assistant_reply(command: str) -> dict[str, Any]:
     clean = str(command or "").strip().lower().lstrip("/")
-    allowed = {"status", "todo", "risk", "watch", "discipline", "coverage", "syncstatus", "market", "cleanup"}
+    allowed = {"status", "today", "todo", "risk", "watch", "recommend", "recommendexport", "recommendreview", "discipline", "coverage", "syncstatus", "market", "radar", "heatmap", "finmind", "backtest", "alertreview", "cleanup"}
     allowed_prefixes = ("buyzone ", "why ", "stock ")
     if clean not in allowed and not clean.startswith(allowed_prefixes):
         return {"ok": False, "message": "不支援的個人助理指令。", "output": []}
